@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { motion, useReducedMotion } from 'framer-motion'
 import {
   ArrowDown,
   ArrowLeft,
@@ -11,8 +12,33 @@ import {
   Upload,
 } from 'lucide-react'
 import JSZip from 'jszip'
+import StepProgress from '@/components/flow/StepProgress'
+import PlacementMiniPreviews from '@/components/flow/PlacementMiniPreviews'
+import Switch from '@/components/flow/Switch'
 import { useImages } from '@/contexts/ImagesContext'
 import { getPresetById } from '@/utils/watermarkPresets'
+import {
+  ANCHOR_POSITIONS,
+  DEFAULT_TEXT,
+  FOG_COLORS,
+  GUIDE_LINES,
+  POSITION_LIMITS,
+  TEXT_FONT_FAMILY,
+  TEXT_SHADOW_COLOR,
+  clamp,
+  fogGradientCss,
+  getFogShape,
+  getFontPx,
+  getMarkBox,
+  getTextShadow,
+  hexToRgb,
+  relativeLuminance,
+  resolveFogColor,
+  snapPosition,
+} from '@/utils/watermarkGeometry'
+import type { WatermarkSettings } from '@/utils/watermarkGeometry'
+import { createFileName, createId, getUniqueArchiveFileName } from '@/utils/exportFiles'
+import { getLogoLuminance, renderWatermarkedPhoto } from '@/utils/watermarkRenderer'
 import {
   ExportFormat,
   ExportScale,
@@ -23,7 +49,6 @@ import {
   saveRecentBatch,
   saveWatermarkKit,
   WatermarkKit,
-  WatermarkMode,
 } from '@/utils/watermarkKits'
 
 type WizardStep = 'watermark' | 'placement' | 'export' | 'processing' | 'complete'
@@ -32,24 +57,6 @@ type ExportedPhoto = { name: string; blob: Blob }
 type PreviewBounds = { left: number; top: number; width: number; height: number }
 type ReadabilityLabel = 'Checking' | 'Great' | 'Good' | 'Low' | 'Unavailable'
 
-interface WatermarkSettings {
-  mode: WatermarkMode
-  text: string
-  logoUrl: string | null
-  removeSolidBackground: boolean
-  color: string
-  x: number
-  y: number
-  size: number
-  opacity: number
-  rotation: number
-  fogEnabled: boolean
-  fogPreset: FogPreset
-  fogColor: string
-  fogStrength: number
-  fogSpread: number
-}
-
 const colorOptions = [
   { label: 'White', value: '#ffffff' },
   { label: 'Black', value: '#101015' },
@@ -57,38 +64,17 @@ const colorOptions = [
 ]
 
 const fogOptions: { label: string; value: FogPreset; color: string }[] = [
-  { label: 'Auto fog', value: 'auto', color: '#101015' },
-  { label: 'Dark fog', value: 'dark', color: '#101015' },
-  { label: 'Light fog', value: 'light', color: '#ffffff' },
-  { label: 'Navy fog', value: 'navy', color: '#102338' },
+  { label: 'Auto fog', value: 'auto', color: FOG_COLORS.dark },
+  { label: 'Dark fog', value: 'dark', color: FOG_COLORS.dark },
+  { label: 'Light fog', value: 'light', color: FOG_COLORS.light },
+  { label: 'Navy fog', value: 'navy', color: FOG_COLORS.navy },
 ]
 
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value))
-}
-
-function colorToRgb(color: string) {
-  const value = color.replace('#', '')
-  const normalized = value.length === 3
-    ? value.split('').map(channel => `${channel}${channel}`).join('')
-    : value
-  if (!/^[\da-f]{6}$/i.test(normalized)) return [255, 255, 255]
-  return [
-    Number.parseInt(normalized.slice(0, 2), 16),
-    Number.parseInt(normalized.slice(2, 4), 16),
-    Number.parseInt(normalized.slice(4, 6), 16),
-  ]
-}
-
-function relativeLuminance([red, green, blue]: number[]) {
-  const linear = [red, green, blue].map(channel => {
-    const value = channel / 255
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  })
-  return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
-}
-
-async function analyzeReadability(image: HTMLImageElement, settings: WatermarkSettings) {
+async function analyzeReadability(
+  image: HTMLImageElement,
+  settings: WatermarkSettings,
+  cachedLogo?: HTMLImageElement | null,
+) {
   const sampleCanvas = document.createElement('canvas')
   sampleCanvas.width = 1
   sampleCanvas.height = 1
@@ -100,20 +86,16 @@ async function analyzeReadability(image: HTMLImageElement, settings: WatermarkSe
   sampleContext.drawImage(image, -sampleX, -sampleY)
   const background = Array.from(sampleContext.getImageData(0, 0, 1, 1).data).slice(0, 3)
 
-  let markColor = colorToRgb(settings.color)
+  let markLuminance = relativeLuminance(hexToRgb(settings.color))
   if (settings.mode === 'logo' && settings.logoUrl) {
-    const logo = await loadImage(settings.logoUrl)
-    sampleContext.clearRect(0, 0, 1, 1)
-    sampleContext.drawImage(logo, 0, 0, 1, 1)
-    const logoPixel = sampleContext.getImageData(0, 0, 1, 1).data
-    if (logoPixel[3] > 0) markColor = [logoPixel[0], logoPixel[1], logoPixel[2]]
+    const logo = cachedLogo ?? await loadImage(settings.logoUrl)
+    markLuminance = getLogoLuminance(logo)
   }
 
-  const markLuminance = relativeLuminance(markColor)
-  const autoFogColor = markLuminance > 0.5 ? '#101015' : '#ffffff'
+  const autoFogColor = resolveFogColor('auto', settings.fogColor, markLuminance)
   const fogColor = settings.fogPreset === 'auto' ? autoFogColor : settings.fogColor
-  const fogAlpha = settings.fogEnabled ? settings.fogStrength / 100 * 0.67 : 0
-  const fogRgb = colorToRgb(fogColor)
+  const fogAlpha = settings.fogEnabled ? settings.fogStrength / 100 * 0.9 : 0
+  const fogRgb = hexToRgb(fogColor)
   const visibleBackground = background.map((channel, index) =>
     channel * (1 - fogAlpha) + fogRgb[index] * fogAlpha
   )
@@ -174,93 +156,6 @@ async function removeFlatBackground(dataUrl: string): Promise<string> {
   return canvas.toDataURL('image/png')
 }
 
-async function renderWatermarkedPhoto(
-  sourceUrl: string,
-  settings: WatermarkSettings,
-  scale: 1 | 2 | 4,
-  format: ExportFormat,
-): Promise<Blob> {
-  const image = await loadImage(sourceUrl)
-  const canvas = document.createElement('canvas')
-  canvas.width = image.naturalWidth * scale
-  canvas.height = image.naturalHeight * scale
-  const context = canvas.getContext('2d')
-  if (!context) throw new Error('Your browser could not prepare the exported image.')
-
-  context.drawImage(image, 0, 0, canvas.width, canvas.height)
-  const x = settings.x / 100 * canvas.width
-  const y = settings.y / 100 * canvas.height
-
-  if (settings.fogEnabled) {
-    const { autoFogColor } = await analyzeReadability(image, settings)
-    const fogColor = settings.fogPreset === 'auto' ? autoFogColor : settings.fogColor
-    const radius = Math.max(24, canvas.width * (settings.fogSpread / 100) * 0.2)
-    const gradient = context.createRadialGradient(x, y, 0, x, y, radius)
-    gradient.addColorStop(0, `${fogColor}${Math.round(settings.fogStrength * 1.7).toString(16).padStart(2, '0')}`)
-    gradient.addColorStop(1, `${fogColor}00`)
-    context.fillStyle = gradient
-    context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
-  }
-
-  context.save()
-  context.globalAlpha = settings.opacity / 100
-  context.translate(x, y)
-  context.rotate((settings.rotation * Math.PI) / 180)
-
-  if (settings.mode === 'logo' && settings.logoUrl) {
-    const logo = await loadImage(settings.logoUrl)
-    const logoWidth = canvas.width * (settings.size / 100) * 0.28
-    const logoHeight = logoWidth * (logo.naturalHeight / logo.naturalWidth)
-    context.drawImage(logo, -logoWidth / 2, -logoHeight / 2, logoWidth, logoHeight)
-  } else {
-    const fontSize = Math.max(14 * scale, canvas.width * (settings.size / 100) * 0.12)
-    context.font = `700 ${fontSize}px Inter, Arial, sans-serif`
-    context.textAlign = 'center'
-    context.textBaseline = 'middle'
-    context.fillStyle = settings.color
-    context.shadowColor = 'rgba(0, 0, 0, 0.36)'
-    context.shadowBlur = 7 * scale
-    context.fillText(settings.text || 'YOUR BRAND', 0, 0)
-  }
-
-  context.restore()
-
-  const mimeType = format === 'PNG' ? 'image/png' : format === 'WebP' ? 'image/webp' : 'image/jpeg'
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      blob => blob ? resolve(blob) : reject(new Error('The browser could not create an export file.')),
-      mimeType,
-      format === 'PNG' ? 1 : 0.94,
-    )
-  })
-}
-
-function createFileName(originalName: string | undefined, index: number, scale: number, format: ExportFormat) {
-  const baseName = originalName?.replace(/\.[^/.]+$/, '') || `watermarked-${index + 1}`
-  const scalePart = scale > 1 ? `-${scale}x` : ''
-  return `${baseName}-watermarked${scalePart}.${format.toLowerCase()}`
-}
-
-function getUniqueArchiveFileName(name: string, index: number, usedNames: Set<string>) {
-  const extensionIndex = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length
-  const baseName = name.slice(0, extensionIndex)
-  const extension = name.slice(extensionIndex)
-  let candidate = name
-  let suffix = index + 1
-
-  while (usedNames.has(candidate.toLowerCase())) {
-    candidate = `${baseName}-${suffix}${extension}`
-    suffix += 1
-  }
-
-  usedNames.add(candidate.toLowerCase())
-  return candidate
-}
-
-function createId() {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
-}
-
 async function createBatchThumbnail(sourceUrl: string) {
   const image = await loadImage(sourceUrl)
   const canvas = document.createElement('canvas')
@@ -299,6 +194,7 @@ function createKitSnapshot(id: string, name: string, settings: WatermarkSettings
 
 export default function Editor() {
   const navigate = useNavigate()
+  const prefersReducedMotion = useReducedMotion()
   const [searchParams] = useSearchParams()
   const { images } = useImages()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -310,6 +206,8 @@ export default function Editor() {
   const [nudgeAmount, setNudgeAmount] = useState(1)
   const [isDraggingMark, setIsDraggingMark] = useState(false)
   const [guidesOn, setGuidesOn] = useState(true)
+  const [snapX, setSnapX] = useState<number | null>(null)
+  const [snapY, setSnapY] = useState<number | null>(null)
   const recentBatch = useMemo(() => {
     const id = searchParams.get('batch')
     return id ? readRecentBatches().find(batch => batch.id === id) : undefined
@@ -332,6 +230,12 @@ export default function Editor() {
   const [readability, setReadability] = useState<ReadabilityLabel>('Checking')
   const [autoFogColor, setAutoFogColor] = useState('#101015')
   const [previewBounds, setPreviewBounds] = useState<PreviewBounds>({ left: 0, top: 0, width: 0, height: 0 })
+  const [logoPreview, setLogoPreview] = useState<{
+    sourceUrl: string
+    url: string
+    removeBackground: boolean
+    image: HTMLImageElement
+  } | null>(null)
 
   const [settings, setSettings] = useState<WatermarkSettings>(() => ({
     mode: initialKit?.mode ?? (preset ? 'text' : 'logo'),
@@ -356,7 +260,17 @@ export default function Editor() {
   const stepNumber = step === 'watermark' ? 2 : step === 'placement' ? 3 : step === 'export' ? 4 : 4
   const isComplete = step === 'complete'
   const activeFogColor = settings.fogPreset === 'auto' ? autoFogColor : settings.fogColor
-  const logoPreviewWidth = Math.max(12, previewBounds.width * (settings.size / 100) * 0.28)
+  const preparedLogo = logoPreview?.sourceUrl === settings.logoUrl &&
+    logoPreview.removeBackground === settings.removeSolidBackground
+    ? logoPreview
+    : null
+  const logoAspect = settings.mode === 'logo' && preparedLogo
+    ? preparedLogo.image.naturalHeight / preparedLogo.image.naturalWidth
+    : 1
+  const visibleMarkBox = getMarkBox(settings, previewBounds.width, logoAspect)
+  const previewFogShape = getFogShape(visibleMarkBox, previewBounds.width, settings)
+  const previewFontSize = getFontPx(settings.size, previewBounds.width)
+  const textShadow = getTextShadow(previewFontSize)
 
   const updatePreviewBounds = useCallback(() => {
     const frame = imageFrameRef.current
@@ -384,7 +298,11 @@ export default function Editor() {
     if (!activeImage || step !== 'placement') return
 
     void loadImage(activeImage.url)
-      .then(image => analyzeReadability(image, settings))
+      .then(image => analyzeReadability(
+        image,
+        settings,
+        settings.mode === 'logo' ? preparedLogo?.image : null,
+      ))
       .then(result => {
         if (!isCurrent) return
         setAutoFogColor(result.autoFogColor)
@@ -398,7 +316,30 @@ export default function Editor() {
     return () => {
       isCurrent = false
     }
-  }, [activeImage, settings, step])
+  }, [activeImage, preparedLogo, settings, step])
+
+  useEffect(() => {
+    let isCurrent = true
+    const sourceUrl = settings.logoUrl
+    const removeBackground = settings.removeSolidBackground
+    if (settings.mode !== 'logo' || !sourceUrl) return
+
+    void (async () => {
+      const url = removeBackground ? await removeFlatBackground(sourceUrl) : sourceUrl
+      return { url, image: await loadImage(url) }
+    })()
+      .then(logo => {
+        if (isCurrent) setLogoPreview({ sourceUrl, removeBackground, ...logo })
+      })
+      .catch(logoError => {
+        console.error('Could not load the watermark logo preview.', logoError)
+        if (isCurrent) setError('Could not load the selected logo preview.')
+      })
+
+    return () => {
+      isCurrent = false
+    }
+  }, [settings.logoUrl, settings.mode, settings.removeSolidBackground])
 
   useEffect(() => {
     if (step !== 'placement') return
@@ -413,6 +354,10 @@ export default function Editor() {
     return () => observer.disconnect()
   }, [activeImage, step, updatePreviewBounds])
 
+  useEffect(() => {
+    void document.fonts.ready.then(updatePreviewBounds)
+  }, [updatePreviewBounds])
+
   const updateSettings = (patch: Partial<WatermarkSettings>) => {
     setReadability('Checking')
     setSettings(previous => ({ ...previous, ...patch }))
@@ -420,22 +365,28 @@ export default function Editor() {
   }
 
   const setPosition = (x: number, y: number) => {
-    updateSettings({ x: clamp(x, 0, 100), y: clamp(y, 0, 100) })
+    updateSettings({
+      x: clamp(x, POSITION_LIMITS.min, POSITION_LIMITS.max),
+      y: clamp(y, POSITION_LIMITS.min, POSITION_LIMITS.max),
+    })
   }
 
   const updatePositionFromPointer = (event: PointerEvent<HTMLElement>) => {
     const frame = imageFrameRef.current
     if (!frame || previewBounds.width === 0 || previewBounds.height === 0) return
     const bounds = frame.getBoundingClientRect()
-    setPosition(
+    const position = snapPosition(
       ((event.clientX - bounds.left - previewBounds.left) / previewBounds.width) * 100,
       ((event.clientY - bounds.top - previewBounds.top) / previewBounds.height) * 100,
     )
+    setSnapX(position.snapX)
+    setSnapY(position.snapY)
+    setPosition(position.x, position.y)
   }
 
   const chooseFog = (option: typeof fogOptions[number]) => {
     const fogColor = option.value === 'auto'
-      ? settings.color.toLowerCase() === '#101015' ? '#ffffff' : '#101015'
+      ? resolveFogColor('auto', settings.fogColor, relativeLuminance(hexToRgb(settings.color)))
       : option.color
     updateSettings({ fogPreset: option.value, fogColor })
   }
@@ -478,13 +429,30 @@ export default function Editor() {
 
     const results: ExportedPhoto[] = []
     try {
-      const exportSettings = settings.mode === 'logo' && settings.logoUrl && settings.removeSolidBackground
-        ? { ...settings, logoUrl: await removeFlatBackground(settings.logoUrl) }
-        : settings
+      const preparedExportUrl = settings.mode === 'logo' && settings.logoUrl
+        ? preparedLogo?.url ?? (
+            settings.removeSolidBackground
+              ? await removeFlatBackground(settings.logoUrl)
+              : settings.logoUrl
+          )
+        : settings.logoUrl
+      const exportSettings = { ...settings, logoUrl: preparedExportUrl }
+      const exportLogo = exportSettings.mode === 'logo' && exportSettings.logoUrl
+        ? await loadImage(exportSettings.logoUrl)
+        : null
 
       for (let index = 0; index < images.length; index += 1) {
         const image = images[index]
-        const blob = await renderWatermarkedPhoto(image.url, exportSettings, scale, format)
+        const source = await loadImage(image.url)
+        const { autoFogColor: imageFogColor } = await analyzeReadability(source, exportSettings, exportLogo)
+        const blob = await renderWatermarkedPhoto(
+          source,
+          exportSettings,
+          scale,
+          format,
+          imageFogColor,
+          exportLogo,
+        )
         results.push({
           blob,
           name: createFileName(image.file?.name, index, scale, format),
@@ -624,8 +592,40 @@ export default function Editor() {
 
   if (isComplete) {
     return (
-      <div className="wizard-complete">
-        <div className="wizard-success-mark"><Check size={24} aria-hidden="true" /></div>
+      <motion.div
+        className="wizard-complete"
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: prefersReducedMotion ? 0 : 0.24 }}
+      >
+        <div className="wizard-success-wrap">
+          {!prefersReducedMotion && (
+            <div className="wizard-success-burst" aria-hidden="true">
+              {[-1, -0.5, 0, 0.5, 1, -0.75, 0.75, 0].map((direction, index) => (
+                <motion.span
+                  key={index}
+                  animate={{
+                    x: direction * (26 + (index % 3) * 11),
+                    y: index % 2 === 0 ? -42 - (index % 3) * 8 : 35 + (index % 3) * 8,
+                    opacity: [0, 1, 0],
+                    rotate: [0, 110 + index * 22],
+                    scale: [0.6, 1, 0.4],
+                  }}
+                  transition={{ duration: 0.82, delay: index * 0.035, ease: 'easeOut' }}
+                  style={{ backgroundColor: index % 2 ? '#f7f7fb' : '#d5ff3f' }}
+                />
+              ))}
+            </div>
+          )}
+          <motion.div
+            className="wizard-success-mark"
+            initial={prefersReducedMotion ? false : { scale: 0.72 }}
+            animate={{ scale: 1 }}
+            transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 360, damping: 18 }}
+          >
+            <Check size={24} aria-hidden="true" />
+          </motion.div>
+        </div>
         <h1>{photoCountLabel} ready</h1>
         <p>Your watermark is on every photo.</p>
         <div className="wizard-complete-actions">
@@ -638,7 +638,7 @@ export default function Editor() {
         </div>
         {notice && <p className="wizard-notice" role="status">{notice}</p>}
         {error && <p className="wizard-error" role="alert">{error}</p>}
-      </div>
+      </motion.div>
     )
   }
 
@@ -661,10 +661,15 @@ export default function Editor() {
         </div>
         <span className="wizard-header-spacer" aria-hidden="true" />
       </header>
-      <div className="wizard-progress"><span style={{ width: `${stepNumber * 25}%` }} /></div>
+      <StepProgress currentStep={stepNumber} />
 
       {step === 'watermark' && (
-        <main className="wizard-content watermark-step">
+        <motion.main
+          className="wizard-content watermark-step"
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
+        >
           <div className="wizard-intro">
             <h1>Add your watermark</h1>
             <p>Add it once. We reuse it on every photo.</p>
@@ -686,7 +691,9 @@ export default function Editor() {
 
           <div className="watermark-sample checkerboard">
             {settings.mode === 'logo' ? (
-              settings.logoUrl ? <img src={settings.logoUrl} alt="Your logo" /> : <span className="logo-placeholder">W</span>
+              settings.logoUrl
+                ? <img src={preparedLogo?.url ?? settings.logoUrl} alt="Your logo" />
+                : <span className="logo-placeholder">W</span>
             ) : (
               <span style={{ color: settings.color }}>{settings.text || 'YOUR BRAND'}</span>
             )}
@@ -698,14 +705,14 @@ export default function Editor() {
                 <Upload size={15} aria-hidden="true" />
                 {settings.logoUrl ? 'Choose a different logo' : 'Choose a logo from your gallery'}
               </button>
-              <label className="wizard-checkbox-row">
+              <div className="wizard-checkbox-row">
                 <span>Remove solid background</span>
-                <input
-                  type="checkbox"
+                <Switch
                   checked={settings.removeSolidBackground}
-                  onChange={event => updateSettings({ removeSolidBackground: event.currentTarget.checked })}
+                  label="Remove solid logo background"
+                  onChange={removeSolidBackground => updateSettings({ removeSolidBackground })}
                 />
-              </label>
+              </div>
             </>
           ) : (
             <div className="text-watermark-fields">
@@ -744,11 +751,16 @@ export default function Editor() {
             }}
           />
           {error && <p className="wizard-error" role="alert">{error}</p>}
-        </main>
+        </motion.main>
       )}
 
       {step === 'placement' && (
-        <main className="wizard-content placement-step">
+        <motion.main
+          className="wizard-content placement-step"
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
+        >
           <div className="placement-topline">
             <span className="placement-watermark-name">
               {settings.mode === 'logo' ? 'Logo watermark' : settings.text || 'YOUR BRAND'}
@@ -757,13 +769,10 @@ export default function Editor() {
               <span />
               Readability: {readability}
             </span>
-            <button
-              className={`guides-toggle${guidesOn ? ' is-on' : ''}`}
-              aria-pressed={guidesOn}
-              onClick={() => setGuidesOn(value => !value)}
-            >
-              Guides
-            </button>
+            <div className="guides-toggle-row">
+              <span>Guides</span>
+              <Switch checked={guidesOn} label="Show placement guides" onChange={setGuidesOn} />
+            </div>
           </div>
 
           <p className="placement-hint">Same spot, same fog on every photo. Drag the mark to move it.</p>
@@ -785,7 +794,22 @@ export default function Editor() {
                     height: `${previewBounds.height}px`,
                   }}
                   aria-hidden="true"
-                />
+                >
+                  {GUIDE_LINES.map(line => (
+                    <span
+                      key={`vertical-${line}`}
+                      className={`placement-guide placement-guide-vertical${snapX === line ? ' is-snapped' : ''}`}
+                      style={{ left: `${line}%` }}
+                    />
+                  ))}
+                  {GUIDE_LINES.map(line => (
+                    <span
+                      key={`horizontal-${line}`}
+                      className={`placement-guide placement-guide-horizontal${snapY === line ? ' is-snapped' : ''}`}
+                      style={{ top: `${line}%` }}
+                    />
+                  ))}
+                </div>
               )}
               <div
                 className={`placed-watermark${isDraggingMark ? ' is-dragging' : ''}`}
@@ -793,12 +817,21 @@ export default function Editor() {
                   left: `${previewBounds.left + previewBounds.width * settings.x / 100}px`,
                   top: `${previewBounds.top + previewBounds.height * settings.y / 100}px`,
                   color: settings.color,
-                  opacity: settings.opacity / 100,
-                  fontSize: `${Math.max(4, previewBounds.width * (settings.size / 100) * 0.12)}px`,
-                  width: settings.mode === 'logo' && settings.logoUrl ? `${logoPreviewWidth}px` : undefined,
-                  textShadow: settings.mode === 'text' ? '0 1px 5px rgba(0, 0, 0, 0.36)' : undefined,
-                  transform: `translate(-50%, -50%) rotate(${settings.rotation}deg)`,
+                  width: `${visibleMarkBox.width}px`,
+                  height: `${visibleMarkBox.height}px`,
+                  fontSize: `${previewFontSize}px`,
+                  fontFamily: TEXT_FONT_FAMILY,
+                  textShadow: settings.mode === 'text'
+                    ? `0 ${textShadow.offsetY}px ${textShadow.blur}px ${TEXT_SHADOW_COLOR}`
+                    : undefined,
+                  transform: `translate(-50%, -50%) rotate(${settings.rotation}deg) scale(${isDraggingMark ? 1.04 : 1})`,
+                  transition: prefersReducedMotion || isDraggingMark
+                    ? 'none'
+                    : 'left 200ms cubic-bezier(0.2, 0.8, 0.2, 1), top 200ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 160ms ease',
                 }}
+                role="button"
+                aria-label={`Watermark position: X ${settings.x.toFixed(1)} percent, Y ${settings.y.toFixed(1)} percent. Use arrow keys to move.`}
+                tabIndex={0}
                 onPointerDown={event => {
                   event.preventDefault()
                   event.currentTarget.setPointerCapture(event.pointerId)
@@ -808,34 +841,109 @@ export default function Editor() {
                 onPointerMove={event => {
                   if (isDraggingMark) updatePositionFromPointer(event)
                 }}
-                onPointerUp={() => setIsDraggingMark(false)}
-                onPointerCancel={() => setIsDraggingMark(false)}
+                onPointerUp={() => {
+                  setIsDraggingMark(false)
+                  setSnapX(null)
+                  setSnapY(null)
+                }}
+                onPointerCancel={() => {
+                  setIsDraggingMark(false)
+                  setSnapX(null)
+                  setSnapY(null)
+                }}
+                onKeyDown={event => {
+                  const stepSize = event.shiftKey ? 5 : 1
+                  const next = {
+                    x: settings.x + (event.key === 'ArrowRight' ? stepSize : event.key === 'ArrowLeft' ? -stepSize : 0),
+                    y: settings.y + (event.key === 'ArrowDown' ? stepSize : event.key === 'ArrowUp' ? -stepSize : 0),
+                  }
+                  if (next.x !== settings.x || next.y !== settings.y) {
+                    event.preventDefault()
+                    const snapped = snapPosition(next.x, next.y)
+                    setSnapX(snapped.snapX)
+                    setSnapY(snapped.snapY)
+                    setPosition(snapped.x, snapped.y)
+                  }
+                }}
               >
                 {settings.fogEnabled && (
                   <span
                     className="watermark-fog"
                     style={{
-                      background: `radial-gradient(ellipse, ${activeFogColor}${Math.round(settings.fogStrength * 1.7).toString(16).padStart(2, '0')} 0%, ${activeFogColor}00 72%)`,
-                      width: `${Math.max(110, settings.fogSpread * 2)}px`,
-                      height: `${Math.max(70, settings.fogSpread * 1.25)}px`,
+                      background: fogGradientCss(activeFogColor, previewFogShape.alpha),
+                      width: `${previewFogShape.width}px`,
+                      height: `${previewFogShape.height}px`,
+                      transform: `translate(-50%, -50%) rotate(${-settings.rotation}deg)`,
                     }}
                   />
                 )}
                 {settings.mode === 'logo' && settings.logoUrl ? (
-                  <img src={settings.logoUrl} alt="" draggable={false} />
+                  <img src={preparedLogo?.url ?? settings.logoUrl} alt="" draggable={false} style={{ opacity: settings.opacity / 100 }} />
                 ) : settings.mode === 'logo' ? (
-                  <span
-                    className="placed-logo-placeholder"
-                    style={{ width: `${logoPreviewWidth}px`, height: `${logoPreviewWidth}px` }}
-                  >
-                    W
+                  <span className="placed-logo-placeholder" style={{ opacity: settings.opacity / 100 }}>W</span>
+                ) : (
+                  <span className="placed-mark" style={{ opacity: settings.opacity / 100 }}>
+                    {settings.text || DEFAULT_TEXT}
                   </span>
-                ) : settings.text || 'YOUR BRAND'}
+                )}
               </div>
+              {isDraggingMark && (
+                <div
+                  className="placement-loupe"
+                  style={{
+                    left: `${previewBounds.left + previewBounds.width * settings.x / 100}px`,
+                    top: `${previewBounds.top + previewBounds.height * settings.y / 100}px`,
+                  }}
+                  aria-hidden="true"
+                >
+                  <div
+                    className="placement-loupe-image"
+                    style={{
+                      width: `${previewBounds.width * 3}px`,
+                      height: `${previewBounds.height * 3}px`,
+                      left: `${44 - previewBounds.width * settings.x / 100 * 3}px`,
+                      top: `${44 - previewBounds.height * settings.y / 100 * 3}px`,
+                      backgroundImage: `url("${activeImage.url}")`,
+                    }}
+                  />
+                  {settings.fogEnabled && (
+                    <span
+                      className="placement-loupe-fog"
+                      style={{
+                        width: `${previewFogShape.width * 3}px`,
+                        height: `${previewFogShape.height * 3}px`,
+                        background: fogGradientCss(activeFogColor, previewFogShape.alpha),
+                        transform: `translate(-50%, -50%) rotate(${-settings.rotation}deg)`,
+                      }}
+                    />
+                  )}
+                  <span
+                    className="placement-loupe-mark"
+                    style={{
+                      color: settings.color,
+                      fontSize: `${previewFontSize * 3}px`,
+                      opacity: settings.opacity / 100,
+                      width: `${visibleMarkBox.width * 3}px`,
+                      height: `${visibleMarkBox.height * 3}px`,
+                      transform: `translate(-50%, -50%) rotate(${settings.rotation}deg)`,
+                    }}
+                  >
+                    {settings.mode === 'logo' && settings.logoUrl
+                      ? <img src={preparedLogo?.url ?? settings.logoUrl} alt="" />
+                      : settings.mode === 'logo' ? 'W' : settings.text || DEFAULT_TEXT}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
           <p className="placement-hint placement-secondary-hint">Same spot on all {images.length} {images.length === 1 ? 'photo' : 'photos'}.</p>
+          <PlacementMiniPreviews
+            imageUrl={activeImage.url}
+            logoUrl={preparedLogo?.url ?? settings.logoUrl}
+            settings={settings}
+            autoFogColor={activeFogColor}
+          />
           {images.length > 1 && (
             <div className="wizard-photo-strip" aria-label="Choose a photo to preview">
               {images.map((image, index) => (
@@ -874,9 +982,15 @@ export default function Editor() {
               <div className="move-controls">
                 <div className="snap-grid" role="group" aria-label="Snap watermark to a position">
                   {[
-                    [10, 10, 'Top left'], [50, 10, 'Top centre'], [90, 10, 'Top right'],
-                    [10, 50, 'Middle left'], [50, 50, 'Centre'], [90, 50, 'Middle right'],
-                    [10, 90, 'Bottom left'], [50, 90, 'Bottom centre'], [90, 90, 'Bottom right'],
+                    [ANCHOR_POSITIONS[0], ANCHOR_POSITIONS[0], 'Top left'],
+                    [ANCHOR_POSITIONS[1], ANCHOR_POSITIONS[0], 'Top centre'],
+                    [ANCHOR_POSITIONS[2], ANCHOR_POSITIONS[0], 'Top right'],
+                    [ANCHOR_POSITIONS[0], ANCHOR_POSITIONS[1], 'Middle left'],
+                    [ANCHOR_POSITIONS[1], ANCHOR_POSITIONS[1], 'Centre'],
+                    [ANCHOR_POSITIONS[2], ANCHOR_POSITIONS[1], 'Middle right'],
+                    [ANCHOR_POSITIONS[0], ANCHOR_POSITIONS[2], 'Bottom left'],
+                    [ANCHOR_POSITIONS[1], ANCHOR_POSITIONS[2], 'Bottom centre'],
+                    [ANCHOR_POSITIONS[2], ANCHOR_POSITIONS[2], 'Bottom right'],
                   ].map(([x, y, label]) => (
                     <button
                       key={label}
@@ -923,10 +1037,14 @@ export default function Editor() {
 
             {placementTab === 'fog' && (
               <div className="fog-controls">
-                <label className="wizard-checkbox-row fog-checkbox-row">
+                <div className="wizard-checkbox-row fog-checkbox-row">
                   <span>Soft fog behind the mark</span>
-                  <input type="checkbox" checked={settings.fogEnabled} onChange={event => updateSettings({ fogEnabled: event.currentTarget.checked })} />
-                </label>
+                  <Switch
+                    checked={settings.fogEnabled}
+                    label="Enable soft fog behind the mark"
+                    onChange={fogEnabled => updateSettings({ fogEnabled })}
+                  />
+                </div>
                 <div className="fog-options" role="group" aria-label="Fog colour">
                   {fogOptions.map(option => (
                     <button
@@ -958,11 +1076,16 @@ export default function Editor() {
               </div>
             )}
           </div>
-        </main>
+        </motion.main>
       )}
 
       {step === 'export' && (
-        <main className="wizard-content export-step">
+        <motion.main
+          className="wizard-content export-step"
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
+        >
           <div className="wizard-intro">
             <h1>Choose the quality</h1>
             <p>{photoCountLabel} with your watermark in place.</p>
@@ -1004,7 +1127,7 @@ export default function Editor() {
             </div>
           </div>
           {error && <p className="wizard-error" role="alert">{error}</p>}
-        </main>
+        </motion.main>
       )}
 
       {error && step !== 'export' && <p className="wizard-error wizard-floating-error" role="alert">{error}</p>}

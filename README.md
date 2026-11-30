@@ -4,7 +4,7 @@ Watermart Studio is a browser-based photo watermarking app built with React, Typ
 
 ## Workflow
 
-1. **Start a batch** from the dashboard or choose a starter/saved brand kit or recent batch. Add photos by browsing or dropping image files.
+1. **Start a batch** from the dashboard, or choose a starter/saved brand kit or recent batch. Choosing a kit first opens photo selection; use **Add photos** to pick files. **Start** opens the file picker immediately, and photos can also be dropped onto the dashboard.
 2. **Select photos** to include in the batch. More photos can be added before continuing.
 3. **Choose a watermark**: enter text and select a color, or upload a logo. Logo files can optionally have a flat background removed.
 4. **Position and style it** on the preview. Drag the mark, use the 3×3 placement grid or fine/coarse nudges, then adjust size, opacity, rotation, and fog.
@@ -15,8 +15,11 @@ Watermart Studio is a browser-based photo watermarking app built with React, Typ
 - Batch photo selection with select-all/none, per-photo selection, and add-more controls.
 - Text and logo watermarks, with White, Black, and Lime text colors.
 - Placement guides, pointer dragging, nine snap positions, and fine (1%) or coarse (5%) nudges.
+- While dragging, a 3× loupe and portrait, landscape, and square previews help check placement. Dragging snaps to the 12%, 50%, and 88% guides; keyboard arrows also move the mark.
+- Four-segment step progress, touch-sized controls, animated selection and completion feedback, and reduced-motion support.
 - Look controls for size, opacity, and rotation.
 - Fog on/off, automatic or preset colors (dark, light, navy), custom color, strength, and spread.
+- Shared watermark geometry keeps text/logo sizing and fog consistent between the live preview, mini previews, and exported canvas.
 - A contrast/readability estimate based on the selected photo and watermark settings.
 - JPG, PNG, and WebP export at original, 2×, or 4× dimensions. A single photo downloads as an image; a multi-photo batch downloads as a ZIP with duplicate filenames disambiguated.
 - Browser file sharing when supported, with a clear fallback to saving the export.
@@ -34,6 +37,9 @@ Photo files are read and processed in the browser. The app does not persist the 
 - `src/contexts/ImagesContext.tsx` — in-memory photo selection and image loading errors.
 - `src/utils/watermarkKits.ts` — starter-kit definitions and local storage for kits/recent batches.
 - `src/utils/watermarkPresets.ts` — watermark preset configuration.
+- `src/utils/watermarkGeometry.ts` and `src/utils/watermarkRenderer.ts` — shared watermark sizing, fog, placement, and canvas rendering.
+- `src/utils/exportFiles.ts` — export filenames and unique ZIP entry names.
+- `src/components/flow/` — shared progress, switch, and placement preview components.
 - `src/App.css` and `src/index.css` — application and responsive workflow styling.
 
 ## Local development
