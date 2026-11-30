@@ -1,7 +1,10 @@
 import { useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowLeft, Check, Image as ImageIcon, Plus, Upload } from 'lucide-react'
+import StepProgress from '@/components/flow/StepProgress'
 import { useImages } from '@/contexts/ImagesContext'
+import { fogGradientCss, hexLuminance, resolveFogColor } from '@/utils/watermarkGeometry'
 import {
   readRecentBatches,
   readWatermarkKits,
@@ -10,6 +13,7 @@ import {
 
 export default function Home() {
   const navigate = useNavigate()
+  const prefersReducedMotion = useReducedMotion()
   const [searchParams] = useSearchParams()
   const { images, addImages, setImages } = useImages()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -66,7 +70,7 @@ export default function Home() {
   }
 
   if (isSelectingPhotos) {
-    const allSelected = selectedImages.length === images.length
+    const allSelected = images.length > 0 && selectedImages.length === images.length
 
     return (
       <div className="photo-step">
@@ -83,7 +87,7 @@ export default function Home() {
           </div>
           <span className="flow-header-spacer" aria-hidden="true" />
         </header>
-        <div className="flow-progress"><span style={{ width: '25%' }} /></div>
+        <StepProgress currentStep={1} />
 
         <main className="photo-step-main">
           <div className="photo-step-title">
@@ -93,18 +97,27 @@ export default function Home() {
             </div>
             <button
               className="select-all-button"
+              disabled={images.length === 0}
               onClick={() => setUnselectedIds(allSelected ? new Set(images.map(image => image.id)) : new Set())}
             >
               {allSelected ? 'Select none' : 'Select all'}
             </button>
           </div>
+          {images.length === 0 && (
+            <p className="photo-step-empty-copy">
+              No photos selected yet. Add photos to use this watermark.
+            </p>
+          )}
           <div className="photo-step-grid">
             {images.map((image, index) => {
               const isSelected = !unselectedIds.has(image.id)
               return (
-                <button
+                <motion.button
                   key={image.id}
                   className={`photo-choice${isSelected ? ' is-selected' : ''}`}
+                  animate={{ scale: isSelected ? 1 : 0.97 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                  transition={{ duration: prefersReducedMotion ? 0 : 0.16 }}
                   aria-label={`Photo ${index + 1}${isSelected ? ', selected' : ''}`}
                   aria-pressed={isSelected}
                   onClick={() => {
@@ -117,13 +130,22 @@ export default function Home() {
                   }}
                 >
                   <img src={image.url} alt="" />
-                  {isSelected && <span className="photo-choice-check"><Check size={12} aria-hidden="true" /></span>}
-                </button>
+                  {isSelected && (
+                    <motion.span
+                      className="photo-choice-check"
+                      initial={prefersReducedMotion ? false : { scale: 0 }}
+                      animate={{ scale: 1 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+                    >
+                      <Check size={12} aria-hidden="true" />
+                    </motion.span>
+                  )}
+                </motion.button>
               )
             })}
-            <button className="photo-add-button" onClick={() => fileInputRef.current?.click()} aria-label="Add photos">
+            <motion.button className="photo-add-button" whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }} onClick={() => fileInputRef.current?.click()} aria-label="Add photos">
               <Plus size={22} aria-hidden="true" />
-            </button>
+            </motion.button>
           </div>
           {fileError && <p className="home-error" role="alert">{fileError}</p>}
         </main>
@@ -213,21 +235,32 @@ export default function Home() {
             {STARTER_WATERMARK_KITS.map((kit, index) => {
               const isSelected = selectedKitId === kit.id && !selectedBatchId
               return (
-                <button
+                <motion.button
                   key={kit.id}
                   className={`brand-kit-card${isSelected ? ' is-selected' : ''}`}
                   aria-pressed={isSelected}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
                   onClick={() => {
                     setSelectedKitId(kit.id)
                     setSelectedPreset('')
                     setSelectedBatchId(null)
                     setUnselectedIds(new Set())
                     setFileError('')
-                    if (images.length > 0) setIsSelectingPhotos(true)
-                    else fileInputRef.current?.click()
+                    setIsSelectingPhotos(true)
                   }}
                 >
                   <span className={`brand-kit-preview brand-kit-preview-${index + 1}`}>
+                    {kit.fogEnabled && (
+                      <span
+                        className="brand-kit-fog"
+                        style={{
+                          background: fogGradientCss(
+                            resolveFogColor(kit.fogPreset, kit.fogColor, hexLuminance(kit.color)),
+                            kit.fogStrength / 100 * 0.9,
+                          ),
+                        }}
+                      />
+                    )}
                     {kit.mode === 'logo'
                       ? <span className="starter-logo-mark" aria-hidden="true">W</span>
                       : <span>{kit.text}</span>}
@@ -237,35 +270,48 @@ export default function Home() {
                     <strong>{kit.name}</strong>
                     <span>{kit.mode === 'logo' ? 'Logo' : 'Text'} · {kit.fogEnabled ? 'fog on' : 'no fog'}</span>
                   </span>
-                </button>
+                </motion.button>
               )
             })}
-            {savedKits.map(kit => (
-              <button
+            {savedKits.map(kit => {
+              const isSelected = selectedKitId === kit.id && !selectedBatchId
+              return <motion.button
                 key={kit.id}
-                className="brand-kit-card"
-                aria-pressed={selectedKitId === kit.id && !selectedBatchId}
+                className={`brand-kit-card${isSelected ? ' is-selected' : ''}`}
+                aria-pressed={isSelected}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
                 onClick={() => {
                   setSelectedKitId(kit.id)
                   setSelectedPreset('')
                   setSelectedBatchId(null)
                   setUnselectedIds(new Set())
                   setFileError('')
-                  if (images.length > 0) setIsSelectingPhotos(true)
-                  else fileInputRef.current?.click()
+                  setIsSelectingPhotos(true)
                 }}
               >
                 <span className="brand-kit-preview">
+                  {kit.fogEnabled && (
+                    <span
+                      className="brand-kit-fog"
+                      style={{
+                        background: fogGradientCss(
+                          resolveFogColor(kit.fogPreset, kit.fogColor, hexLuminance(kit.color)),
+                          kit.fogStrength / 100 * 0.9,
+                        ),
+                      }}
+                    />
+                  )}
                   {kit.mode === 'logo' && kit.logoUrl
                     ? <img src={kit.logoUrl} alt="" />
                     : <span>{kit.text || 'YOUR BRAND'}</span>}
+                  {isSelected && <Check size={14} aria-hidden="true" />}
                 </span>
                 <span className="brand-kit-copy">
                   <strong>{kit.name}</strong>
                   <span>{kit.mode === 'logo' ? 'Logo' : 'Text'} · {kit.fogEnabled ? 'fog on' : 'no fog'}</span>
                 </span>
-              </button>
-            ))}
+              </motion.button>
+            })}
           </div>
         </section>
 
@@ -287,8 +333,7 @@ export default function Home() {
                       setSelectedPreset('')
                       setUnselectedIds(new Set())
                       setFileError('')
-                      if (images.length > 0) setIsSelectingPhotos(true)
-                      else fileInputRef.current?.click()
+                      setIsSelectingPhotos(true)
                     }}
                   >
                     {batch.thumbnail
