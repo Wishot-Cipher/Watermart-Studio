@@ -1,6 +1,7 @@
 import Pica from 'pica'
 import type { ExportFormat, ExportScale } from '@/utils/watermarkKits'
 import type { WatermarkSettings } from '@/utils/watermarkGeometry'
+import { planExport } from '@/utils/exportPlan'
 import {
   DEFAULT_TEXT,
   getFogShape,
@@ -105,30 +106,31 @@ export function drawWatermarkLayer(
 /** JPEG/WebP quality. 0.98 keeps files visually identical to the source instead of visibly softening them. */
 export const EXPORT_QUALITY = 0.98
 
-/** Browsers silently fail or crash on oversized canvases, so exports are capped per device. */
-const MAX_CANVAS_SIDE = 16384
-const MAX_CANVAS_AREA = 100_000_000
-const MAX_CANVAS_AREA_IOS = 16_777_216
-
 export interface RenderedPhoto {
   blob: Blob
-  /** The scale actually used. Lower than requested when the device cannot make a canvas that large. */
+  /** Final size divided by the source size. */
   appliedScale: number
+  width: number
+  height: number
+  /** What the browser really produced. Safari cannot make WebP and quietly returns PNG. */
+  actualFormat: ExportFormat
 }
 
-function isIOSDevice() {
+export function isIOSDevice() {
   return /iP(hone|ad|od)/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 }
 
-/** The largest scale this device can safely export for a photo, up to what was asked for. */
+/** The scale this device can safely export for a photo, including the HD floor. */
 export function getAppliedScale(width: number, height: number, requestedScale: ExportScale) {
-  if (requestedScale === 1) return 1
-  const maxArea = isIOSDevice() ? MAX_CANVAS_AREA_IOS : MAX_CANVAS_AREA
-  const areaLimit = Math.sqrt(maxArea / (width * height))
-  const sideLimit = MAX_CANVAS_SIDE / Math.max(width, height)
-  const applied = Math.floor(Math.min(requestedScale, areaLimit, sideLimit) * 10) / 10
-  return applied < 1.1 ? 1 : applied
+  return planExport(width, height, requestedScale, isIOSDevice()).scale
+}
+
+function formatFromMime(mimeType: string, fallback: ExportFormat): ExportFormat {
+  if (mimeType === 'image/png') return 'PNG'
+  if (mimeType === 'image/webp') return 'WebP'
+  if (mimeType === 'image/jpeg') return 'JPG'
+  return fallback
 }
 
 let sharedPica: Pica | null = null
@@ -156,10 +158,11 @@ async function resizeSharp(image: HTMLImageElement, canvas: HTMLCanvasElement, i
   }
 }
 
-export async function renderWatermarkedPhoto(
+/** Renders one photo at an exact scale. The caller decides the scale (see planExport). */
+export async function renderAtScale(
   image: HTMLImageElement,
   settings: WatermarkSettings,
-  scale: ExportScale,
+  scale: number,
   format: ExportFormat,
   autoFogColor: string,
   logo: HTMLImageElement | null,
@@ -168,35 +171,66 @@ export async function renderWatermarkedPhoto(
     throw new Error('The selected photo has no readable image dimensions.')
   }
 
-  const appliedScale = getAppliedScale(image.naturalWidth, image.naturalHeight, scale)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.round(image.naturalWidth * appliedScale)
-  canvas.height = Math.round(image.naturalHeight * appliedScale)
+  canvas.width = Math.round(image.naturalWidth * scale)
+  canvas.height = Math.round(image.naturalHeight * scale)
 
-  if (appliedScale === 1) {
+  try {
+    if (scale === 1) {
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('Your browser could not prepare the exported image.')
+      context.drawImage(image, 0, 0)
+    } else {
+      await resizeSharp(image, canvas, scale > 1)
+    }
+
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Your browser could not prepare the exported image.')
-    context.drawImage(image, 0, 0)
-  } else {
-    await resizeSharp(image, canvas, appliedScale > 1)
+
+    if (format === 'JPG') {
+      // JPEG has no transparency. Without this, a transparent PNG photo turns black.
+      context.save()
+      context.globalCompositeOperation = 'destination-over'
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      context.restore()
+    }
+
+    // The mark is drawn after resizing, at the final size, so it stays crisp at any scale.
+    drawWatermarkLayer(context, settings, autoFogColor, logo)
+
+    const mimeType = format === 'PNG' ? 'image/png' : format === 'WebP' ? 'image/webp' : 'image/jpeg'
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        result => result ? resolve(result) : reject(new Error('The browser could not create an export file. Try a smaller size.')),
+        mimeType,
+        format === 'PNG' ? undefined : EXPORT_QUALITY,
+      )
+    })
+
+    return {
+      blob,
+      appliedScale: scale,
+      width: canvas.width,
+      height: canvas.height,
+      actualFormat: formatFromMime(blob.type, format),
+    }
+  } finally {
+    // Free the pixel memory right away. Large batches otherwise pile up canvases.
+    canvas.width = 0
+    canvas.height = 0
   }
+}
 
-  const context = canvas.getContext('2d')
-  if (!context) throw new Error('Your browser could not prepare the exported image.')
-  // The mark is drawn after resizing, at the final size, so it stays crisp at any scale.
-  drawWatermarkLayer(context, settings, autoFogColor, logo)
-
-  const mimeType = format === 'PNG' ? 'image/png' : format === 'WebP' ? 'image/webp' : 'image/jpeg'
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      result => result ? resolve(result) : reject(new Error('The browser could not create an export file. Try a smaller size.')),
-      mimeType,
-      format === 'PNG' ? undefined : EXPORT_QUALITY,
-    )
-  })
-
-  // Free the pixel memory right away. Large batches otherwise pile up canvases.
-  canvas.width = 0
-  canvas.height = 0
-  return { blob, appliedScale }
+/** Plans the size for this device (HD floor included) and renders. */
+export async function renderWatermarkedPhoto(
+  image: HTMLImageElement,
+  settings: WatermarkSettings,
+  scale: ExportScale,
+  format: ExportFormat,
+  autoFogColor: string,
+  logo: HTMLImageElement | null,
+): Promise<RenderedPhoto> {
+  const plan = planExport(image.naturalWidth, image.naturalHeight, scale, isIOSDevice())
+  return renderAtScale(image, settings, plan.scale, format, autoFogColor, logo)
 }

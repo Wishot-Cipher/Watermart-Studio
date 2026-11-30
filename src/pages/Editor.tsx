@@ -11,9 +11,10 @@ import {
   Image as ImageIcon,
   Upload,
 } from 'lucide-react'
-import JSZip from 'jszip'
 import StepProgress from '@/components/flow/StepProgress'
 import PlacementMiniPreviews from '@/components/flow/PlacementMiniPreviews'
+import ExportIssues from '@/components/flow/ExportIssues'
+import ExportProgress from '@/components/flow/ExportProgress'
 import Switch from '@/components/flow/Switch'
 import { useImages } from '@/contexts/ImagesContext'
 import { getPresetById } from '@/utils/watermarkPresets'
@@ -37,8 +38,12 @@ import {
   snapPosition,
 } from '@/utils/watermarkGeometry'
 import type { WatermarkSettings } from '@/utils/watermarkGeometry'
-import { createFileName, createId, getUniqueArchiveFileName } from '@/utils/exportFiles'
-import { getLogoLuminance, renderWatermarkedPhoto } from '@/utils/watermarkRenderer'
+import { createId, getUniqueArchiveFileName } from '@/utils/exportFiles'
+import { runBatchExport, summarizeItems } from '@/utils/batchExport'
+import type { ExportItem } from '@/utils/batchExport'
+import { exportOnePhoto } from '@/utils/exportPhoto'
+import { buildStoredZip, planArchives } from '@/utils/zipWriter'
+import { getLogoLuminance } from '@/utils/watermarkRenderer'
 import { normalizeLogo, prepareLogo } from '@/utils/logoPrep'
 import {
   ExportFormat,
@@ -51,12 +56,18 @@ import {
   saveWatermarkKit,
   WatermarkKit,
 } from '@/utils/watermarkKits'
+import '@/styles/exportFlow.css'
 
 type WizardStep = 'watermark' | 'placement' | 'export' | 'processing' | 'complete'
 type PlacementTab = 'move' | 'look' | 'fog'
-type ExportedPhoto = { name: string; blob: Blob }
 type PreviewBounds = { left: number; top: number; width: number; height: number }
 type ReadabilityLabel = 'Checking' | 'Great' | 'Good' | 'Low' | 'Unavailable'
+type ReadyItem = ExportItem & { blob: Blob; fileName: string }
+type ExportContext = {
+  exportSettings: WatermarkSettings
+  logo: HTMLImageElement | null
+  fogColor: string
+}
 
 const colorOptions = [
   { label: 'White', value: '#ffffff' },
@@ -70,6 +81,26 @@ const fogOptions: { label: string; value: FogPreset; color: string }[] = [
   { label: 'Light fog', value: 'light', color: FOG_COLORS.light },
   { label: 'Navy fog', value: 'navy', color: FOG_COLORS.navy },
 ]
+
+function wait(milliseconds: number) {
+  return new Promise<void>(resolve => window.setTimeout(resolve, milliseconds))
+}
+
+function isReadyItem(item: ExportItem): item is ReadyItem {
+  return item.status === 'done' && item.blob !== undefined && item.fileName !== undefined
+}
+
+function triggerDownload(blob: Blob, fileName: string) {
+  const downloadUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = downloadUrl
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  // Big ZIPs need time to start streaming to disk before the link is released.
+  window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60000)
+}
 
 async function analyzeReadability(
   image: HTMLImageElement,
@@ -166,6 +197,10 @@ export default function Editor() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const imageFrameRef = useRef<HTMLDivElement>(null)
   const previewImageRef = useRef<HTMLImageElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const itemsRef = useRef<ExportItem[]>([])
+  const exportContextRef = useRef<ExportContext | null>(null)
+  const batchSavedRef = useRef(false)
   const [currentIndex, setCurrentIndex] = useState(0)
   const [step, setStep] = useState<WizardStep>('watermark')
   const [placementTab, setPlacementTab] = useState<PlacementTab>('move')
@@ -188,11 +223,13 @@ export default function Editor() {
   const initialKit = recentBatch?.settings ?? savedKit ?? starterKit
   const [format, setFormat] = useState<ExportFormat>(recentBatch?.format ?? 'JPG')
   const [scale, setScale] = useState<ExportScale>(recentBatch?.scale ?? 1)
-  const [progress, setProgress] = useState(0)
+  const [items, setItems] = useState<ExportItem[]>([])
+  const [progressInfo, setProgressInfo] = useState({ finished: 0, total: 0, current: '' })
+  const [isCancelling, setIsCancelling] = useState(false)
+  const [packing, setPacking] = useState<{ done: number; total: number } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [isSaved, setIsSaved] = useState(false)
-  const [exportedPhotos, setExportedPhotos] = useState<ExportedPhoto[]>([])
   const [readability, setReadability] = useState<ReadabilityLabel>('Checking')
   const [autoFogColor, setAutoFogColor] = useState('#101015')
   const [previewBounds, setPreviewBounds] = useState<PreviewBounds>({ left: 0, top: 0, width: 0, height: 0 })
@@ -223,8 +260,13 @@ export default function Editor() {
 
   const activeImage = images[currentIndex]
   const photoCountLabel = `${images.length} ${images.length === 1 ? 'photo' : 'photos'}`
+  const sizeLabel = scale === 1 ? 'Original size · HD or better' : `${scale}× export`
   const stepNumber = step === 'watermark' ? 2 : step === 'placement' ? 3 : step === 'export' ? 4 : 4
   const isComplete = step === 'complete'
+  const summary = summarizeItems(items)
+  const readyItems = items.filter(isReadyItem)
+  const readyCount = readyItems.length
+  const readyCountLabel = `${readyCount} ${readyCount === 1 ? 'photo' : 'photos'}`
   const activeFogColor = settings.fogPreset === 'auto' ? autoFogColor : settings.fogColor
   const preparedLogo = logoPreview?.sourceUrl === settings.logoUrl &&
     logoPreview.removeBackground === settings.removeSolidBackground
@@ -258,6 +300,9 @@ export default function Editor() {
       height,
     })
   }, [])
+
+  // Leaving the page mid-export stops the work instead of leaving it running unseen.
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   useEffect(() => {
     let isCurrent = true
@@ -378,6 +423,126 @@ export default function Editor() {
     }
   }
 
+  const patchItem = (index: number, patch: Partial<ExportItem>) => {
+    itemsRef.current = itemsRef.current.map((item, position) =>
+      position === index ? { ...item, ...patch } : item
+    )
+    setItems(itemsRef.current)
+  }
+
+  /** The logo and fog colour are worked out once per batch, not once per photo. */
+  const prepareExportContext = async (): Promise<ExportContext> => {
+    const preparedExportUrl = settings.mode === 'logo' && settings.logoUrl
+      ? preparedLogo?.url ?? await prepareLogo(settings.logoUrl, settings.removeSolidBackground)
+      : settings.logoUrl
+    const exportSettings = { ...settings, logoUrl: preparedExportUrl }
+    const logo = exportSettings.mode === 'logo' && exportSettings.logoUrl
+      ? await loadImage(exportSettings.logoUrl)
+      : null
+    const markLuminance = logo
+      ? getLogoLuminance(logo)
+      : relativeLuminance(hexToRgb(settings.color))
+    return {
+      exportSettings,
+      logo,
+      fogColor: resolveFogColor('auto', settings.fogColor, markLuminance),
+    }
+  }
+
+  const finishExport = async (cancelled: boolean) => {
+    const result = summarizeItems(itemsRef.current)
+
+    if (result.done.length === 0) {
+      setStep('export')
+      if (!cancelled) {
+        const reason = result.failed[0]?.error
+        setError(`None of the photos could be processed.${reason ? ` ${reason}` : ''}`)
+      }
+      return
+    }
+
+    const notes: string[] = []
+    const reducedCount = result.done.filter(item => item.reducedFromRequest).length
+    const liftedCount = result.done.filter(item => item.liftedToHd).length
+    if (reducedCount > 0) {
+      notes.push(`${reducedCount} ${reducedCount === 1 ? 'photo was' : 'photos were'} saved smaller than ${scale}× because your device ran out of room.`)
+    }
+    if (liftedCount > 0) {
+      notes.push(`${liftedCount} small ${liftedCount === 1 ? 'photo was' : 'photos were'} lifted to Full HD.`)
+    }
+    if (format === 'WebP' && result.done.some(item => item.actualFormat !== 'WebP')) {
+      notes.push('This browser cannot make WebP, so those files were saved as PNG.')
+    }
+
+    if (!batchSavedRef.current) {
+      batchSavedRef.current = true
+      const batchId = createId()
+      let thumbnail: string | undefined
+      try {
+        thumbnail = await createBatchThumbnail(images[0].url)
+      } catch (thumbnailError) {
+        console.error('Could not create a recent-batch preview.', thumbnailError)
+        notes.push('A preview could not be saved for this batch.')
+      }
+
+      try {
+        saveRecentBatch({
+          id: batchId,
+          photoCount: result.done.length,
+          createdAt: Date.now(),
+          thumbnail,
+          settings: createKitSnapshot(`${batchId}-look`, 'Recent look', settings),
+          format,
+          scale,
+        })
+      } catch (storageError) {
+        console.error('Could not save this batch to recent history.', storageError)
+        notes.push('Recent batch history could not be saved on this device.')
+      }
+    }
+
+    setNotice(notes.join(' '))
+    setStep('complete')
+  }
+
+  const runExport = async (indices: number[]) => {
+    const controller = new AbortController()
+    abortRef.current = controller
+    setIsCancelling(false)
+    setError('')
+    setNotice('')
+    setProgressInfo({ finished: 0, total: indices.length, current: '' })
+    setStep('processing')
+
+    try {
+      const context = exportContextRef.current ?? await prepareExportContext()
+      exportContextRef.current = context
+
+      const outcome = await runBatchExport({
+        items: itemsRef.current,
+        indices,
+        signal: controller.signal,
+        processPhoto: index => exportOnePhoto({
+          image: images[index],
+          index,
+          settings: context.exportSettings,
+          logo: context.logo,
+          fogColor: context.fogColor,
+          scale,
+          format,
+        }),
+        onItem: patchItem,
+        onProgress: (finished, total, current) => setProgressInfo({ finished, total, current }),
+      })
+
+      await finishExport(outcome.cancelled)
+    } catch (exportError) {
+      console.error('Watermark export failed.', exportError)
+      setError(exportError instanceof Error ? exportError.message : 'Could not export this batch.')
+      setStep(summarizeItems(itemsRef.current).done.length > 0 ? 'complete' : 'export')
+    }
+  }
+
   const exportBatch = async () => {
     if (images.length === 0) {
       setError('Add at least one photo before exporting.')
@@ -388,112 +553,74 @@ export default function Editor() {
       return
     }
 
-    setError('')
-    setNotice('')
-    setProgress(0)
-    setStep('processing')
+    exportContextRef.current = null
+    batchSavedRef.current = false
+    itemsRef.current = images.map((image, index) => ({
+      id: image.id,
+      label: image.file?.name ?? `Photo ${index + 1}`,
+      status: 'queued' as const,
+    }))
+    setItems(itemsRef.current)
+    await runExport(images.map((_, index) => index))
+  }
 
-    const results: ExportedPhoto[] = []
-    let smallestAppliedScale: number = scale
-    try {
-      const preparedExportUrl = settings.mode === 'logo' && settings.logoUrl
-        ? preparedLogo?.url ?? await prepareLogo(settings.logoUrl, settings.removeSolidBackground)
-        : settings.logoUrl
-      const exportSettings = { ...settings, logoUrl: preparedExportUrl }
-      const exportLogo = exportSettings.mode === 'logo' && exportSettings.logoUrl
-        ? await loadImage(exportSettings.logoUrl)
-        : null
+  /** Re-runs only the photos that failed or were never reached. Finished photos are kept. */
+  const retryUnfinished = () => {
+    const indices = itemsRef.current.flatMap((item, index) => item.status === 'done' ? [] : [index])
+    if (indices.length > 0) void runExport(indices)
+  }
 
-      for (let index = 0; index < images.length; index += 1) {
-        const image = images[index]
-        const source = await loadImage(image.url)
-        const { autoFogColor: imageFogColor } = await analyzeReadability(source, exportSettings, exportLogo)
-        const { blob, appliedScale } = await renderWatermarkedPhoto(
-          source,
-          exportSettings,
-          scale,
-          format,
-          imageFogColor,
-          exportLogo,
-        )
-        smallestAppliedScale = Math.min(smallestAppliedScale, appliedScale)
-        results.push({
-          blob,
-          name: createFileName(image.file?.name, index, appliedScale, format),
-        })
-        setProgress(Math.round(((index + 1) / images.length) * 100))
-      }
-
-      setExportedPhotos(results)
-      if (smallestAppliedScale < scale) {
-        setNotice(smallestAppliedScale === 1
-          ? 'Your device could not make files that large, so they were saved at original size.'
-          : `Your device could not make ${scale}× files, so they were saved at ${smallestAppliedScale}×.`)
-      }
-      const batchId = createId()
-      let thumbnail: string | undefined
-      try {
-        thumbnail = await createBatchThumbnail(images[0].url)
-      } catch (thumbnailError) {
-        console.error('Could not create a recent-batch preview.', thumbnailError)
-        setNotice('Export complete. A preview could not be saved for this batch.')
-      }
-
-      try {
-        saveRecentBatch({
-          id: batchId,
-          photoCount: results.length,
-          createdAt: Date.now(),
-          thumbnail,
-          settings: createKitSnapshot(`${batchId}-look`, 'Recent look', settings),
-          format,
-          scale,
-        })
-      } catch (storageError) {
-        console.error('Could not save this batch to recent history.', storageError)
-        setNotice('Export complete. Recent batch history could not be saved on this device.')
-      }
-      setStep('complete')
-    } catch (exportError) {
-      console.error('Watermark export failed.', exportError)
-      setError(exportError instanceof Error ? exportError.message : 'Could not export this batch.')
-      setStep('export')
-    }
+  const cancelExport = () => {
+    setIsCancelling(true)
+    abortRef.current?.abort()
   }
 
   const downloadFiles = async () => {
+    if (packing || readyItems.length === 0) return
+    setError('')
+
     try {
-      let blob: Blob
-      let fileName: string
-      if (exportedPhotos.length === 1) {
-        blob = exportedPhotos[0].blob
-        fileName = exportedPhotos[0].name
-      } else {
-        const archive = new JSZip()
-        const usedNames = new Set<string>()
-        exportedPhotos.forEach((photo, index) => {
-          archive.file(getUniqueArchiveFileName(photo.name, index, usedNames), photo.blob)
-        })
-        blob = await archive.generateAsync({ type: 'blob', compression: 'DEFLATE' })
-        fileName = 'watermart-batch.zip'
+      if (readyItems.length === 1) {
+        triggerDownload(readyItems[0].blob, readyItems[0].fileName)
+        return
       }
 
-      const downloadUrl = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = downloadUrl
-      link.download = fileName
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 10000)
+      const usedNames = new Set<string>()
+      const entries = readyItems.map((item, index) => ({
+        name: getUniqueArchiveFileName(item.fileName, index, usedNames),
+        blob: item.blob,
+      }))
+      const groups = planArchives(entries)
+      let packedBefore = 0
+      setPacking({ done: 0, total: entries.length })
+
+      for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+        const group = groups[groupIndex]
+        const archive = await buildStoredZip(group, {
+          onProgress: done => setPacking({ done: packedBefore + done, total: entries.length }),
+        })
+        packedBefore += group.length
+        triggerDownload(
+          archive,
+          groups.length === 1 ? 'watermart-batch.zip' : `watermart-batch-${groupIndex + 1}-of-${groups.length}.zip`,
+        )
+        // Browsers drop back-to-back downloads, so space them out.
+        if (groupIndex < groups.length - 1) await wait(800)
+      }
+
+      if (groups.length > 1) {
+        setNotice(`This batch is large, so it was saved as ${groups.length} ZIP files. Allow multiple downloads if your browser asks.`)
+      }
     } catch (downloadError) {
       console.error('Could not download the exported batch.', downloadError)
       setError(downloadError instanceof Error ? downloadError.message : 'Could not download the exported batch.')
+    } finally {
+      setPacking(null)
     }
   }
 
   const shareFiles = async () => {
-    const files = exportedPhotos.map(photo => new File([photo.blob], photo.name, { type: photo.blob.type }))
+    const files = readyItems.map(item => new File([item.blob], item.fileName, { type: item.blob.type }))
     const shareData = { title: 'Watermarked photos', files }
     if (!navigator.share || !navigator.canShare?.(shareData)) {
       setNotice('File sharing is not available in this browser. Save the batch to your device instead.')
@@ -549,13 +676,15 @@ export default function Editor() {
 
   if (step === 'processing') {
     return (
-      <div className="wizard-processing">
-        <div className="wizard-spinner" aria-hidden="true" />
-        <h1>Adding your watermark</h1>
-        <p>{photoCountLabel} · {scale === 1 ? 'Original size' : `${scale}× export`}</p>
-        <div className="wizard-processing-track"><span style={{ width: `${progress}%` }} /></div>
-        <small>{progress}% · Files are being prepared in your browser.</small>
-      </div>
+      <ExportProgress
+        finished={progressInfo.finished}
+        total={progressInfo.total}
+        currentLabel={progressInfo.current}
+        photoCountLabel={progressInfo.total === images.length ? photoCountLabel : `${progressInfo.total} of ${photoCountLabel}`}
+        sizeLabel={sizeLabel}
+        isCancelling={isCancelling}
+        onCancel={cancelExport}
+      />
     )
   }
 
@@ -568,7 +697,7 @@ export default function Editor() {
         transition={{ duration: prefersReducedMotion ? 0 : 0.24 }}
       >
         <div className="wizard-success-wrap">
-          {!prefersReducedMotion && (
+          {!prefersReducedMotion && summary.needsAttention === 0 && (
             <div className="wizard-success-burst" aria-hidden="true">
               {[-1, -0.5, 0, 0.5, 1, -0.75, 0.75, 0].map((direction, index) => (
                 <motion.span
@@ -595,11 +724,23 @@ export default function Editor() {
             <Check size={24} aria-hidden="true" />
           </motion.div>
         </div>
-        <h1>{photoCountLabel} ready</h1>
-        <p>Your watermark is on every photo.</p>
+        <h1>{readyCountLabel} ready</h1>
+        <p>
+          {summary.needsAttention === 0
+            ? 'Your watermark is on every photo.'
+            : 'Your watermark is on these photos. Save them now, then finish the rest.'}
+        </p>
+        <ExportIssues
+          failed={summary.failed}
+          remaining={summary.remaining}
+          readyCount={readyCount}
+          onRetry={retryUnfinished}
+        />
         <div className="wizard-complete-actions">
-          <button className="wizard-primary-button" onClick={() => void shareFiles()}>Share to WhatsApp</button>
-          <button className="wizard-secondary-button" onClick={() => void downloadFiles()}>Save to gallery</button>
+          <button className="wizard-primary-button" disabled={packing !== null} onClick={() => void shareFiles()}>Share to WhatsApp</button>
+          <button className="wizard-secondary-button" disabled={packing !== null} onClick={() => void downloadFiles()}>
+            {packing ? `Packing ${packing.done} of ${packing.total}…` : 'Save to gallery'}
+          </button>
           <button className="wizard-outline-button" disabled={isSaved} onClick={saveAsBrandKit}>
             {isSaved ? 'Saved to brand kits' : 'Save this look as a brand kit'}
           </button>
@@ -1061,7 +1202,7 @@ export default function Editor() {
           </div>
           <div className="quality-options" role="radiogroup" aria-label="Export size">
             {([
-              { value: 1, title: 'Original size', description: 'Fastest. Keeps each photo as it is.' },
+              { value: 1, title: 'Original size', description: 'Fastest. Keeps every photo at full quality.' },
               { value: 2, title: '2× resolution', description: 'Exports at twice the width and height.' },
               { value: 4, title: '4× resolution', description: 'For larger prints and screens.' },
             ] as const).map(option => (
@@ -1095,6 +1236,9 @@ export default function Editor() {
               ))}
             </div>
           </div>
+          <p className="export-hd-note">
+            Every photo leaves at Full HD (1920 px) or larger, at 98% quality. Smaller photos are lifted to HD with sharp resizing, and PNG is lossless.
+          </p>
           {error && <p className="wizard-error" role="alert">{error}</p>}
         </motion.main>
       )}
