@@ -1,14 +1,25 @@
 import type { ExportFormat } from '@/utils/watermarkKits'
 
+/** Kept for older callers. New code uses createExportFileName. */
 export function createFileName(
   originalName: string | undefined,
   index: number,
   scale: number,
   format: ExportFormat,
 ) {
+  return createExportFileName(originalName, index, scale > 1 ? `${scale}x` : '', format)
+}
+
+/** `sizeLabel` is '', 'hd', '2x', '4x' or a reduced size such as '1.5x'. */
+export function createExportFileName(
+  originalName: string | undefined,
+  index: number,
+  sizeLabel: string,
+  format: ExportFormat,
+) {
   const baseName = originalName?.replace(/\.[^/.]+$/, '') || `watermarked-${index + 1}`
-  const scalePart = scale > 1 ? `-${Number(scale.toFixed(1))}x` : ''
-  return `${baseName}-watermarked${scalePart}.${format.toLowerCase()}`
+  const sizePart = sizeLabel ? `-${sizeLabel}` : ''
+  return `${baseName}-watermarked${sizePart}.${format.toLowerCase()}`
 }
 
 export function getUniqueArchiveFileName(name: string, index: number, usedNames: Set<string>) {

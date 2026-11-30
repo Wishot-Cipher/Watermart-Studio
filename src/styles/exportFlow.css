@@ -1,0 +1,132 @@
+/* Export progress, cancel, retry and HD note. Uses the same tokens as App.css. */
+
+.export-progress-current {
+  max-width: 280px;
+  margin-top: 6px;
+  overflow: hidden;
+  color: #8d8d9b;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wizard-processing small {
+  font-size: 12px;
+}
+
+.wizard-cancel-button {
+  min-width: 140px;
+  min-height: 44px;
+  margin-top: 26px;
+  padding: 0 22px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: transparent;
+  color: #f7f7fb;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  transition: border-color 160ms ease, background-color 160ms ease, opacity 160ms ease;
+}
+
+.wizard-cancel-button:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: #171723;
+}
+
+.wizard-cancel-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.wizard-secondary-button:disabled,
+.wizard-outline-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.export-issues {
+  width: 100%;
+  margin: 8px 0 14px;
+  padding: 14px;
+  border: 1px solid rgba(255, 209, 102, 0.35);
+  border-radius: 16px;
+  background: #171723;
+  text-align: left;
+  animation: export-issues-in 220ms ease both;
+}
+
+@keyframes export-issues-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.export-issues-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffd166;
+  font-size: 13px;
+}
+
+.export-issues > p {
+  margin: 6px 0 0;
+  color: #a6a6b3;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.export-issues-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.export-issues-list li {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #11111d;
+}
+
+.export-issues-name {
+  overflow: hidden;
+  color: #f7f7fb;
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-issues-reason {
+  color: #ff8181;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.export-issues > .export-issues-more {
+  margin: 2px 0 6px;
+}
+
+.export-issues .wizard-primary-button {
+  margin-top: 10px;
+}
+
+.export-hd-note {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(213, 255, 63, 0.08);
+  color: #c9d98a;
+  font-size: 12px;
+  line-height: 1.5;
+}
