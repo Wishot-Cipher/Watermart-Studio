@@ -38,26 +38,34 @@ export function ImagesProvider({ children }: { children?: ReactNode }) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => {
+          if (typeof reader.result !== 'string') {
+            reject(new Error(`Could not read "${file.name}".`))
+            return
+          }
           resolve({
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
             file,
-            url: String(reader.result)
+            url: reader.result,
           })
         }
-        reader.onerror = () => reject(new Error('Failed to read file'))
+        reader.onerror = () => reject(new Error(`Could not read "${file.name}".`))
         reader.readAsDataURL(file)
       })
     }
 
-    try {
-      const items = await Promise.all(files.map(f => readFile(f)))
+    const results = await Promise.allSettled(files.map(readFile))
+    const items = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+    const failedFiles = results.flatMap((result, index) => result.status === 'rejected' ? [files[index].name] : [])
+
+    if (items.length > 0) {
       setImages(prev => [...prev, ...items])
-      // Set selectIndex to first newly added image if this is the first batch
-      if (images.length === 0 && items.length > 0) {
+      if (images.length === 0) {
         setSelectIndex(0)
       }
-    } catch (error) {
-      console.error('Error adding images:', error)
+    }
+
+    if (failedFiles.length > 0) {
+      throw new Error(`Could not read ${failedFiles.join(', ')}.`)
     }
   }
 
