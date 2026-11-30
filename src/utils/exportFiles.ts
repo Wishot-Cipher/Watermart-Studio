@@ -7,7 +7,7 @@ export function createFileName(
   format: ExportFormat,
 ) {
   const baseName = originalName?.replace(/\.[^/.]+$/, '') || `watermarked-${index + 1}`
-  const scalePart = scale > 1 ? `-${scale}x` : ''
+  const scalePart = scale > 1 ? `-${Number(scale.toFixed(1))}x` : ''
   return `${baseName}-watermarked${scalePart}.${format.toLowerCase()}`
 }
 
