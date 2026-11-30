@@ -51,7 +51,8 @@ export const ANCHOR_POSITIONS = [14, 50, 86] as const
 export const SNAP_THRESHOLD = 1.8
 
 const TEXT_SIZE_FACTOR = 0.12
-const LOGO_WIDTH_FACTOR = 0.28
+/** At size 100 a logo spans 60% of the photo width (it was 28%, so it never looked big). */
+const LOGO_WIDTH_FACTOR = 0.6
 const FOG_PAD_FACTOR = 0.067
 
 let measureContext: CanvasRenderingContext2D | null | undefined

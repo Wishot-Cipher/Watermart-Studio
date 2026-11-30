@@ -1,3 +1,4 @@
+import Pica from 'pica'
 import type { ExportFormat, ExportScale } from '@/utils/watermarkKits'
 import type { WatermarkSettings } from '@/utils/watermarkGeometry'
 import {
@@ -101,6 +102,60 @@ export function drawWatermarkLayer(
   context.restore()
 }
 
+/** JPEG/WebP quality. 0.98 keeps files visually identical to the source instead of visibly softening them. */
+export const EXPORT_QUALITY = 0.98
+
+/** Browsers silently fail or crash on oversized canvases, so exports are capped per device. */
+const MAX_CANVAS_SIDE = 16384
+const MAX_CANVAS_AREA = 100_000_000
+const MAX_CANVAS_AREA_IOS = 16_777_216
+
+export interface RenderedPhoto {
+  blob: Blob
+  /** The scale actually used. Lower than requested when the device cannot make a canvas that large. */
+  appliedScale: number
+}
+
+function isIOSDevice() {
+  return /iP(hone|ad|od)/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+}
+
+/** The largest scale this device can safely export for a photo, up to what was asked for. */
+export function getAppliedScale(width: number, height: number, requestedScale: ExportScale) {
+  if (requestedScale === 1) return 1
+  const maxArea = isIOSDevice() ? MAX_CANVAS_AREA_IOS : MAX_CANVAS_AREA
+  const areaLimit = Math.sqrt(maxArea / (width * height))
+  const sideLimit = MAX_CANVAS_SIDE / Math.max(width, height)
+  const applied = Math.floor(Math.min(requestedScale, areaLimit, sideLimit) * 10) / 10
+  return applied < 1.1 ? 1 : applied
+}
+
+let sharedPica: Pica | null = null
+
+/**
+ * Lanczos resampling with a light sharpen. This is far crisper than the browser's
+ * bilinear stretch. It is not AI super-resolution: it cannot invent new detail.
+ */
+async function resizeSharp(image: HTMLImageElement, canvas: HTMLCanvasElement, isUpscale: boolean) {
+  try {
+    sharedPica ??= new Pica()
+    await sharedPica.resize(image, canvas, {
+      quality: 3,
+      unsharpAmount: isUpscale ? 90 : 0,
+      unsharpRadius: 0.6,
+      unsharpThreshold: 2,
+    })
+  } catch (resizeError) {
+    console.error('High-quality resize failed, using the browser resize instead.', resizeError)
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Your browser could not prepare the exported image.')
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  }
+}
+
 export async function renderWatermarkedPhoto(
   image: HTMLImageElement,
   settings: WatermarkSettings,
@@ -108,25 +163,40 @@ export async function renderWatermarkedPhoto(
   format: ExportFormat,
   autoFogColor: string,
   logo: HTMLImageElement | null,
-): Promise<Blob> {
-  const canvas = document.createElement('canvas')
-  canvas.width = image.naturalWidth * scale
-  canvas.height = image.naturalHeight * scale
-  if (canvas.width === 0 || canvas.height === 0) {
+): Promise<RenderedPhoto> {
+  if (image.naturalWidth === 0 || image.naturalHeight === 0) {
     throw new Error('The selected photo has no readable image dimensions.')
   }
+
+  const appliedScale = getAppliedScale(image.naturalWidth, image.naturalHeight, scale)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(image.naturalWidth * appliedScale)
+  canvas.height = Math.round(image.naturalHeight * appliedScale)
+
+  if (appliedScale === 1) {
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Your browser could not prepare the exported image.')
+    context.drawImage(image, 0, 0)
+  } else {
+    await resizeSharp(image, canvas, appliedScale > 1)
+  }
+
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Your browser could not prepare the exported image.')
-
-  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  // The mark is drawn after resizing, at the final size, so it stays crisp at any scale.
   drawWatermarkLayer(context, settings, autoFogColor, logo)
 
   const mimeType = format === 'PNG' ? 'image/png' : format === 'WebP' ? 'image/webp' : 'image/jpeg'
-  return new Promise((resolve, reject) => {
+  const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
-      blob => blob ? resolve(blob) : reject(new Error('The browser could not create an export file.')),
+      result => result ? resolve(result) : reject(new Error('The browser could not create an export file. Try a smaller size.')),
       mimeType,
-      format === 'PNG' ? 1 : 0.94,
+      format === 'PNG' ? undefined : EXPORT_QUALITY,
     )
   })
+
+  // Free the pixel memory right away. Large batches otherwise pile up canvases.
+  canvas.width = 0
+  canvas.height = 0
+  return { blob, appliedScale }
 }

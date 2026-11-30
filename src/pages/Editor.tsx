@@ -39,6 +39,7 @@ import {
 import type { WatermarkSettings } from '@/utils/watermarkGeometry'
 import { createFileName, createId, getUniqueArchiveFileName } from '@/utils/exportFiles'
 import { getLogoLuminance, renderWatermarkedPhoto } from '@/utils/watermarkRenderer'
+import { normalizeLogo, prepareLogo } from '@/utils/logoPrep'
 import {
   ExportFormat,
   ExportScale,
@@ -103,8 +104,8 @@ async function analyzeReadability(
   const contrast = (
     Math.max(markLuminance, backgroundLuminance) + 0.05
   ) / (
-    Math.min(markLuminance, backgroundLuminance) + 0.05
-  )
+      Math.min(markLuminance, backgroundLuminance) + 0.05
+    )
 
   return {
     autoFogColor,
@@ -119,41 +120,6 @@ function loadImage(url: string): Promise<HTMLImageElement> {
     image.onerror = () => reject(new Error('Could not read one of the selected images.'))
     image.src = url
   })
-}
-
-async function removeFlatBackground(dataUrl: string): Promise<string> {
-  const image = await loadImage(dataUrl)
-  const canvas = document.createElement('canvas')
-  canvas.width = image.naturalWidth
-  canvas.height = image.naturalHeight
-  const context = canvas.getContext('2d', { willReadFrequently: true })
-  if (!context) throw new Error('Your browser could not process the logo image.')
-
-  context.drawImage(image, 0, 0)
-  const imageData = context.getImageData(0, 0, canvas.width, canvas.height)
-  const { data } = imageData
-  const corners = [
-    0,
-    (canvas.width - 1) * 4,
-    (canvas.height - 1) * canvas.width * 4,
-    (canvas.height * canvas.width - 1) * 4,
-  ]
-  const background = [0, 0, 0].map((_, channel) =>
-    Math.round(corners.reduce((sum, index) => sum + data[index + channel], 0) / corners.length)
-  )
-
-  for (let index = 0; index < data.length; index += 4) {
-    const distance = Math.sqrt(
-      (data[index] - background[0]) ** 2 +
-      (data[index + 1] - background[1]) ** 2 +
-      (data[index + 2] - background[2]) ** 2
-    )
-    if (distance < 48) data[index + 3] = 0
-    else if (distance < 76) data[index + 3] = Math.round(data[index + 3] * ((distance - 48) / 28))
-  }
-
-  context.putImageData(imageData, 0, 0)
-  return canvas.toDataURL('image/png')
 }
 
 async function createBatchThumbnail(sourceUrl: string) {
@@ -325,7 +291,7 @@ export default function Editor() {
     if (settings.mode !== 'logo' || !sourceUrl) return
 
     void (async () => {
-      const url = removeBackground ? await removeFlatBackground(sourceUrl) : sourceUrl
+      const url = await prepareLogo(sourceUrl, removeBackground)
       return { url, image: await loadImage(url) }
     })()
       .then(logo => {
@@ -406,7 +372,7 @@ export default function Editor() {
         reader.onerror = () => reject(new Error('Could not read the selected logo.'))
         reader.readAsDataURL(file)
       })
-      updateSettings({ logoUrl: dataUrl, mode: 'logo' })
+      updateSettings({ logoUrl: await normalizeLogo(dataUrl), mode: 'logo' })
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'Could not load the selected logo.')
     }
@@ -428,13 +394,10 @@ export default function Editor() {
     setStep('processing')
 
     const results: ExportedPhoto[] = []
+    let smallestAppliedScale: number = scale
     try {
       const preparedExportUrl = settings.mode === 'logo' && settings.logoUrl
-        ? preparedLogo?.url ?? (
-            settings.removeSolidBackground
-              ? await removeFlatBackground(settings.logoUrl)
-              : settings.logoUrl
-          )
+        ? preparedLogo?.url ?? await prepareLogo(settings.logoUrl, settings.removeSolidBackground)
         : settings.logoUrl
       const exportSettings = { ...settings, logoUrl: preparedExportUrl }
       const exportLogo = exportSettings.mode === 'logo' && exportSettings.logoUrl
@@ -445,7 +408,7 @@ export default function Editor() {
         const image = images[index]
         const source = await loadImage(image.url)
         const { autoFogColor: imageFogColor } = await analyzeReadability(source, exportSettings, exportLogo)
-        const blob = await renderWatermarkedPhoto(
+        const { blob, appliedScale } = await renderWatermarkedPhoto(
           source,
           exportSettings,
           scale,
@@ -453,14 +416,20 @@ export default function Editor() {
           imageFogColor,
           exportLogo,
         )
+        smallestAppliedScale = Math.min(smallestAppliedScale, appliedScale)
         results.push({
           blob,
-          name: createFileName(image.file?.name, index, scale, format),
+          name: createFileName(image.file?.name, index, appliedScale, format),
         })
         setProgress(Math.round(((index + 1) / images.length) * 100))
       }
 
       setExportedPhotos(results)
+      if (smallestAppliedScale < scale) {
+        setNotice(smallestAppliedScale === 1
+          ? 'Your device could not make files that large, so they were saved at original size.'
+          : `Your device could not make ${scale}× files, so they were saved at ${smallestAppliedScale}×.`)
+      }
       const batchId = createId()
       let thumbnail: string | undefined
       try {
@@ -1022,7 +991,7 @@ export default function Editor() {
               <div className="look-controls">
                 <label className="wizard-range-row">
                   <span>Size <strong>{settings.size}%</strong></span>
-                  <input type="range" min="10" max="90" value={settings.size} onChange={event => updateSettings({ size: Number(event.currentTarget.value) })} />
+                  <input type="range" min="10" max="100" value={settings.size} onChange={event => updateSettings({ size: Number(event.currentTarget.value) })} />
                 </label>
                 <label className="wizard-range-row">
                   <span>Opacity <strong>{settings.opacity}%</strong></span>
