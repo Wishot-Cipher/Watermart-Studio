@@ -5,33 +5,98 @@
  * browsers do not fail: they quietly draw only parts of the photo, leaving
  * blank, black or scrambled tiles. This compares a tiny copy of the finished
  * canvas with a tiny copy of the original photo. A healthy render matches
- * closely, a broken one does not, and the photo is then retried at a safer
- * size instead of being saved damaged.
+ * closely, a broken one does not.
+ *
+ * Both copies are made the same way, by halving the size step by step. Shrinking
+ * a 12 MP photo to 24 pixels in ONE step samples a canvas and an image
+ * differently on some devices, which could make a healthy photo look damaged.
  */
 
 const GRID = 24
-/** Healthy renders differ by about 1 to 6 on a 0-255 scale; broken ones by far more. */
+/** Healthy renders differ by about 0.3 to 3 on a 0-255 scale; broken ones by far more. */
 export const MAX_AVERAGE_DIFFERENCE = 10
 /** A single damaged tile only moves the average a little, so cells that are far off are counted too. */
 const BAD_CELL_DIFFERENCE = 70
 const MAX_BAD_CELLS = 6
 
-function thumbnail(source: CanvasImageSource) {
+export class CanvasRenderError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CanvasRenderError'
+  }
+}
+
+export class RenderIntegrityError extends CanvasRenderError {
+  readonly width: number
+  readonly height: number
+  readonly average: number
+  readonly badCells: number
+
+  constructor(width: number, height: number, average: number, badCells: number) {
+    super('This device could not draw the photo cleanly at this size.')
+    this.name = 'RenderIntegrityError'
+    this.width = width
+    this.height = height
+    this.average = average
+    this.badCells = badCells
+  }
+}
+
+type Drawable = HTMLImageElement | HTMLCanvasElement | ImageBitmap
+
+function sizeOf(source: Drawable) {
+  return source instanceof HTMLImageElement
+    ? { width: source.naturalWidth, height: source.naturalHeight }
+    : { width: source.width, height: source.height }
+}
+
+/** Shrinks `source` to GRID x GRID by repeated halving and returns its pixels. */
+function reduce(source: Drawable) {
+  let current: CanvasImageSource = source
+  let { width, height } = sizeOf(source)
+  let temporary: HTMLCanvasElement | null = null
+
+  while (width > GRID * 3 || height > GRID * 3) {
+    const nextWidth = Math.max(GRID, Math.ceil(width / 2))
+    const nextHeight = Math.max(GRID, Math.ceil(height / 2))
+    const next = document.createElement('canvas')
+    next.width = nextWidth
+    next.height = nextHeight
+    const context = next.getContext('2d')
+    if (!context) {
+      if (temporary) { temporary.width = 0; temporary.height = 0 }
+      return null
+    }
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(current, 0, 0, nextWidth, nextHeight)
+    if (temporary) { temporary.width = 0; temporary.height = 0 }
+    temporary = next
+    current = next
+    width = nextWidth
+    height = nextHeight
+  }
+
   const small = document.createElement('canvas')
   small.width = GRID
   small.height = GRID
   const context = small.getContext('2d', { willReadFrequently: true })
-  if (!context) return null
+  if (!context) {
+    if (temporary) { temporary.width = 0; temporary.height = 0 }
+    return null
+  }
   context.imageSmoothingEnabled = true
   context.imageSmoothingQuality = 'high'
-  context.drawImage(source, 0, 0, GRID, GRID)
-  return context.getImageData(0, 0, GRID, GRID).data
+  context.drawImage(current, 0, 0, GRID, GRID)
+  const pixels = context.getImageData(0, 0, GRID, GRID).data
+  if (temporary) { temporary.width = 0; temporary.height = 0 }
+  return pixels
 }
 
 /** How far the render is from the photo: the average difference (0-255) and how many cells are far off. */
-export function renderDifference(image: CanvasImageSource, canvas: HTMLCanvasElement) {
-  const expected = thumbnail(image)
-  const actual = thumbnail(canvas)
+export function renderDifference(image: Drawable, canvas: HTMLCanvasElement) {
+  const expected = reduce(image)
+  const actual = reduce(canvas)
   if (!expected || !actual) return { average: 0, badCells: 0 } // Cannot check here, so do not block the export.
 
   let total = 0
@@ -48,9 +113,9 @@ export function renderDifference(image: CanvasImageSource, canvas: HTMLCanvasEle
   return { average: total / (GRID * GRID), badCells }
 }
 
-export function assertRenderIsIntact(image: CanvasImageSource, canvas: HTMLCanvasElement) {
+export function assertRenderIsIntact(image: Drawable, canvas: HTMLCanvasElement) {
   const { average, badCells } = renderDifference(image, canvas)
   if (average > MAX_AVERAGE_DIFFERENCE || badCells > MAX_BAD_CELLS) {
-    throw new Error('This device could not draw the photo cleanly at this size.')
+    throw new RenderIntegrityError(canvas.width, canvas.height, average, badCells)
   }
 }

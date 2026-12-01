@@ -1,23 +1,282 @@
 /* Export progress, cancel, retry and HD note. Uses the same tokens as App.css. */
 
-.export-progress-current {
-  max-width: 280px;
-  margin-top: 6px;
-  overflow: hidden;
-  color: #8d8d9b;
+.wizard-processing {
+  justify-content: flex-start;
+  gap: 18px;
+  padding-top: max(28px, 6vh);
+  padding-bottom: 28px;
+}
+
+.export-progress-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-progress-mark {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  margin-bottom: 2px;
+  border: 1px solid rgba(213, 255, 63, 0.22);
+  border-radius: 16px;
+  background: rgba(213, 255, 63, 0.08);
+  color: #d5ff3f;
+  animation: export-progress-spin 2.4s linear infinite;
+}
+
+@keyframes export-progress-spin {
+  to { transform: rotate(360deg); }
+}
+
+.export-progress-header p {
+  line-height: 1.5;
+}
+
+.export-progress-overview,
+.export-progress-recent,
+.export-progress-status {
+  width: 100%;
+  max-width: 480px;
+  text-align: left;
+}
+
+.export-progress-overview {
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  background: #11111d;
+}
+
+.export-progress-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  color: #a6a6b3;
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.export-progress-metrics strong {
+  color: #f7f7fb;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.export-progress-eta {
+  color: #d5ff3f;
+  font-size: 12px;
+  font-weight: 650;
 }
 
 .wizard-processing small {
   font-size: 12px;
 }
 
+.wizard-processing-track {
+  width: 100%;
+  max-width: none;
+  margin: 12px 0;
+}
+
+.export-progress-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 14px;
+  color: #a6a6b3;
+  font-size: 11px;
+}
+
+.export-progress-counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.export-progress-counts span:first-child,
+.export-progress-counts span:first-child svg {
+  color: #d5ff3f;
+}
+
+.export-progress-counts .has-failures {
+  color: #ff8181;
+}
+
+.export-progress-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+
+.export-progress-section-heading h2 {
+  margin: 0;
+  color: #f7f7fb;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.export-progress-section-heading > span {
+  color: #8d8d9b;
+  font-size: 10px;
+  text-align: right;
+}
+
+.export-progress-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.export-preview-card {
+  min-width: 0;
+  text-align: left;
+}
+
+.export-preview-image {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 11px;
+  background: #171723;
+}
+
+.export-preview-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.export-preview-placeholder {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(110deg, #171723 30%, #222231 45%, #171723 60%);
+  background-size: 220% 100%;
+  animation: export-preview-shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes export-preview-shimmer {
+  to { background-position: -220% 0; }
+}
+
+.export-preview-status {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 99px;
+  background: rgba(11, 11, 20, 0.88);
+  color: #f7f7fb;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.export-preview-card.is-done .export-preview-status {
+  color: #d5ff3f;
+}
+
+.export-preview-card.is-failed .export-preview-status {
+  color: #ff8181;
+}
+
+.export-preview-card.is-working .export-preview-status svg,
+.export-status-icon.is-working {
+  animation: export-progress-spin 1.2s linear infinite;
+}
+
+.export-preview-name {
+  display: block;
+  margin-top: 5px;
+  overflow: hidden;
+  color: #a6a6b3;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-progress-status-list {
+  max-height: 180px;
+  margin: 0;
+  padding: 4px 8px;
+  overflow-y: auto;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: #11111d;
+  list-style: none;
+  overscroll-behavior: contain;
+  scrollbar-color: #3a3a4b transparent;
+  scrollbar-width: thin;
+}
+
+.export-progress-status-list li {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  color: #a6a6b3;
+  font-size: 11px;
+}
+
+.export-progress-status-list li:last-child {
+  border-bottom: 0;
+}
+
+.export-progress-status-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: #f7f7fb;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-progress-status-label {
+  flex: none;
+  color: #8d8d9b;
+  font-size: 10px;
+}
+
+.export-status-icon.is-done {
+  color: #d5ff3f;
+}
+
+.export-status-icon.is-working {
+  color: #d5ff3f;
+}
+
+.export-status-icon.is-failed {
+  color: #ff8181;
+}
+
+.export-progress-status-list li.is-failed .export-progress-status-name {
+  color: #ffb0b0;
+}
+
+.export-progress-cancel-note {
+  max-width: 440px;
+  margin: -5px 0 0;
+  color: #a6a6b3;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+
 .wizard-cancel-button {
   min-width: 140px;
   min-height: 44px;
-  margin-top: 26px;
+  margin-top: 0;
   padding: 0 22px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 12px;
@@ -38,6 +297,16 @@
 .wizard-cancel-button:disabled {
   cursor: default;
   opacity: 0.55;
+}
+
+@media (max-height: 720px) {
+  .wizard-processing {
+    padding-top: 20px;
+  }
+
+  .export-progress-status-list {
+    max-height: 120px;
+  }
 }
 
 .wizard-secondary-button:disabled,

@@ -15,6 +15,7 @@ import StepProgress from '@/components/flow/StepProgress'
 import PlacementMiniPreviews from '@/components/flow/PlacementMiniPreviews'
 import ExportIssues from '@/components/flow/ExportIssues'
 import ExportProgress from '@/components/flow/ExportProgress'
+import type { ExportProgressPhoto } from '@/components/flow/ExportProgress'
 import Switch from '@/components/flow/Switch'
 import { useImages } from '@/contexts/ImagesContext'
 import { getPresetById } from '@/utils/watermarkPresets'
@@ -43,6 +44,7 @@ import { createId, getUniqueArchiveFileName } from '@/utils/exportFiles'
 import { runBatchExport, summarizeItems } from '@/utils/batchExport'
 import type { ExportItem } from '@/utils/batchExport'
 import { exportOnePhoto } from '@/utils/exportPhoto'
+import { createPixelGate, getPixelCapacity, pickConcurrency } from '@/utils/exportPool'
 import { createExportStore, removeStaleExports } from '@/utils/exportStore'
 import type { ExportStore } from '@/utils/exportStore'
 import { bytesInMemory, getMemoryBudget } from '@/utils/memoryBudget'
@@ -234,7 +236,8 @@ export default function Editor() {
   const [format, setFormat] = useState<ExportFormat>(recentBatch?.format ?? 'JPG')
   const [scale, setScale] = useState<ExportScale>(recentBatch?.scale ?? 1)
   const [items, setItems] = useState<ExportItem[]>([])
-  const [progressInfo, setProgressInfo] = useState({ finished: 0, total: 0, current: '' })
+  const [progressInfo, setProgressInfo] = useState({ finished: 0, total: 0, startedAt: null as number | null })
+  const [progressActivityIds, setProgressActivityIds] = useState<string[]>([])
   const [isCancelling, setIsCancelling] = useState(false)
   const [packing, setPacking] = useState<{ done: number; total: number } | null>(null)
   const [error, setError] = useState('')
@@ -251,6 +254,27 @@ export default function Editor() {
     image: HTMLImageElement
     status: 'removed' | 'already-transparent' | 'none-found' | 'unchanged'
   } | null>(null)
+
+  const progressPhotos = useMemo<ExportProgressPhoto[]>(() => {
+    const itemsById = new Map(items.map(item => [item.id, item]))
+    const recent = progressActivityIds.flatMap(id => {
+      const item = itemsById.get(id)
+      return item ? [item] : []
+    })
+    const queued = items
+      .filter(item => item.status === 'queued' && !progressActivityIds.includes(item.id))
+      .slice(0, Math.max(0, 6 - recent.length))
+    const sourceById = new Map(images.map(image => [image.id, image.url]))
+
+    return [...recent, ...queued].map(item => ({
+      id: item.id,
+      label: item.label,
+      status: item.status,
+      blob: item.blob,
+      error: item.error,
+      sourceUrl: sourceById.get(item.id),
+    }))
+  }, [images, items, progressActivityIds])
 
   const [settings, setSettings] = useState<WatermarkSettings>(() => ({
     mode: initialKit?.mode ?? (preset ? 'text' : 'logo'),
@@ -491,10 +515,14 @@ export default function Editor() {
   }
 
   const patchItem = (index: number, patch: Partial<ExportItem>) => {
+    const itemId = itemsRef.current[index]?.id
     itemsRef.current = itemsRef.current.map((item, position) =>
       position === index ? { ...item, ...patch } : item
     )
     setItems(itemsRef.current)
+    if (itemId) {
+      setProgressActivityIds(current => [itemId, ...current.filter(id => id !== itemId)].slice(0, 6))
+    }
   }
 
   /** The logo and fog colour are worked out once per batch, not once per photo. */
@@ -583,7 +611,7 @@ export default function Editor() {
     setError('')
     setNotice('')
     setPausedForMemory(false)
-    setProgressInfo({ finished: 0, total: indices.length, current: '' })
+    setProgressInfo({ finished: 0, total: indices.length, startedAt: null })
     setStep('processing')
 
     try {
@@ -591,11 +619,15 @@ export default function Editor() {
       exportContextRef.current = context
       const store = storeRef.current ?? (storeRef.current = createExportStore())
       const budget = getMemoryBudget(isIOSDevice(), isMobileDevice())
+      const gate = createPixelGate(getPixelCapacity(isIOSDevice(), isMobileDevice()))
+      const concurrency = pickConcurrency(isIOSDevice(), isMobileDevice())
+      setProgressInfo(current => ({ ...current, startedAt: Date.now() }))
 
       const outcome = await runBatchExport({
         items: itemsRef.current,
         indices,
         signal: controller.signal,
+        concurrency,
         processPhoto: async index => {
           const result = await exportOnePhoto({
             image: images[index],
@@ -605,13 +637,14 @@ export default function Editor() {
             fogColor: context.fogColor,
             scale,
             format,
+            gate,
           })
           // Moves the finished file to disk when the browser allows, so 100+ photos do not pile up in memory.
           const kept = await store.keep(result.fileName, result.blob)
           return { ...result, blob: kept.blob, onDisk: kept.onDisk, storeKey: kept.key }
         },
         onItem: patchItem,
-        onProgress: (finished, total, current) => setProgressInfo({ finished, total, current }),
+        onProgress: (finished, total) => setProgressInfo(current => ({ ...current, finished, total })),
         shouldPause: () => bytesInMemory(itemsRef.current) >= budget,
       })
 
@@ -636,6 +669,7 @@ export default function Editor() {
     exportContextRef.current = null
     batchSavedRef.current = false
     partRef.current = 0
+    setProgressActivityIds([])
     const previousStore = storeRef.current
     if (previousStore) window.setTimeout(() => void previousStore.dispose(), 120000)
     storeRef.current = null
@@ -785,7 +819,9 @@ export default function Editor() {
       <ExportProgress
         finished={progressInfo.finished}
         total={progressInfo.total}
-        currentLabel={progressInfo.current}
+        startedAt={progressInfo.startedAt}
+        items={items}
+        activity={progressPhotos}
         photoCountLabel={progressInfo.total === images.length ? photoCountLabel : `${progressInfo.total} of ${photoCountLabel}`}
         sizeLabel={sizeLabel}
         isCancelling={isCancelling}

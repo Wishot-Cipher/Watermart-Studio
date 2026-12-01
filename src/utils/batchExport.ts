@@ -1,7 +1,8 @@
 /**
- * Runs an export one photo at a time and never lets a single bad photo
- * take the whole batch down. It knows nothing about canvases, so it can be
- * tested on its own: the caller supplies `processPhoto`.
+ * Runs an export and never lets a single bad photo take the whole batch down.
+ * By default one photo at a time; with `concurrency` a few run side by side.
+ * It knows nothing about canvases, so it can be tested on its own: the caller
+ * supplies `processPhoto`.
  */
 
 export type ExportItemStatus = 'queued' | 'working' | 'done' | 'failed'
@@ -55,8 +56,11 @@ export interface RunBatchOptions {
   /**
    * Checked after every photo. Return true when the device is close to running out
    * of memory: the batch stops cleanly so the person can save a part and carry on.
+   * Photos already running finish first, so the batch can end a little over the limit.
    */
   shouldPause?: () => boolean
+  /** How many photos run at the same time. Default 1 (one after another). */
+  concurrency?: number
 }
 
 export interface RunBatchResult {
@@ -70,6 +74,12 @@ export function yieldToMain() {
   return new Promise<void>(resolve => setTimeout(resolve, 0))
 }
 
+/**
+ * Longest error text shown as it is. Longer text is usually an internal browser message,
+ * so the person sees a plain sentence instead.
+ */
+const MAX_SHOWN_ERROR_LENGTH = 180
+
 /** Turns browser and canvas errors into something a person can act on. */
 export function describeExportError(error: unknown) {
   const message = error instanceof Error ? error.message : ''
@@ -78,39 +88,52 @@ export function describeExportError(error: unknown) {
   if (name === 'RangeError' || /memory|allocation|too large|canvas/i.test(message)) {
     return 'Your device ran out of memory for this photo. Try a smaller size.'
   }
-  if (/could not read|decode|image/i.test(message) && message.length < 120) return message
-  if (message && message.length < 120) return message
+  if (/could not read|decode|image/i.test(message) && message.length < MAX_SHOWN_ERROR_LENGTH) return message
+  if (message && message.length < MAX_SHOWN_ERROR_LENGTH) return message
   return 'This photo could not be processed.'
 }
 
 export async function runBatchExport(options: RunBatchOptions): Promise<RunBatchResult> {
   const { items, indices, signal, processPhoto, onItem, onProgress, shouldPause } = options
+  const runners = Math.max(1, Math.min(Math.floor(options.concurrency ?? 1), indices.length))
   let finished = 0
+  let next = 0
+  let paused = false
   onProgress(0, indices.length, items[indices[0]]?.label ?? '')
 
-  for (const index of indices) {
-    if (signal.aborted) return { cancelled: true, paused: false }
+  const runner = async () => {
+    // Each runner takes the next waiting photo. Cancel or pause only stops new photos from
+    // starting; a photo already running is allowed to finish and is kept.
+    while (!paused && !signal.aborted && next < indices.length) {
+      const index = indices[next]
+      next += 1
 
-    const label = items[index].label
-    onItem(index, { status: 'working', error: undefined })
-    onProgress(finished, indices.length, label)
+      const label = items[index].label
+      onItem(index, { status: 'working', error: undefined })
+      onProgress(finished, indices.length, label)
 
-    try {
-      const result = await processPhoto(index)
-      onItem(index, { status: 'done', ...result, error: undefined })
-    } catch (error) {
-      console.error(`Could not export "${label}".`, error)
-      onItem(index, { status: 'failed', error: describeExportError(error), blob: undefined })
+      try {
+        const result = await processPhoto(index)
+        onItem(index, { status: 'done', ...result, error: undefined })
+      } catch (error) {
+        console.error(`Could not export "${label}".`, error)
+        onItem(index, { status: 'failed', error: describeExportError(error), blob: undefined })
+      }
+
+      finished += 1
+      onProgress(finished, indices.length, label)
+      await yieldToMain()
+
+      if (finished < indices.length && shouldPause?.()) paused = true
     }
-
-    finished += 1
-    onProgress(finished, indices.length, label)
-    await yieldToMain()
-
-    if (finished < indices.length && shouldPause?.()) return { cancelled: false, paused: true }
   }
 
-  return { cancelled: signal.aborted && finished < indices.length, paused: false }
+  await Promise.all(Array.from({ length: runners }, runner))
+
+  return {
+    cancelled: signal.aborted && finished < indices.length,
+    paused: paused && finished < indices.length,
+  }
 }
 
 export function summarizeItems(items: ExportItem[]) {

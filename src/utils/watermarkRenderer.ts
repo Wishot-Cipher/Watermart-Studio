@@ -3,7 +3,9 @@ import type { ExportFormat, ExportScale } from '@/utils/watermarkKits'
 import type { WatermarkSettings } from '@/utils/watermarkGeometry'
 import { planExport } from '@/utils/exportPlan'
 import { getUnsharpSettings } from '@/utils/clarity'
-import { assertRenderIsIntact } from '@/utils/renderIntegrity'
+import { getLearnedMaxArea } from '@/utils/deviceLimits'
+import { isBlobComplete } from '@/utils/blobIntegrity'
+import { assertRenderIsIntact, CanvasRenderError } from '@/utils/renderIntegrity'
 import {
   DEFAULT_TEXT,
   getFogShape,
@@ -17,6 +19,15 @@ import {
   TEXT_FONT_WEIGHT,
   TEXT_SHADOW_COLOR,
 } from '@/utils/watermarkGeometry'
+
+/** A photo to draw from: a decoded image element, or a bitmap already decoded at the size we want. */
+export type PhotoSource = HTMLImageElement | ImageBitmap
+
+export function sourceSize(source: PhotoSource) {
+  return source instanceof HTMLImageElement
+    ? { width: source.naturalWidth, height: source.naturalHeight }
+    : { width: source.width, height: source.height }
+}
 
 export function getLogoLuminance(logo: HTMLImageElement) {
   const sample = document.createElement('canvas')
@@ -133,7 +144,7 @@ export function isMobileDevice() {
 
 /** The scale this device can safely export for a photo, including the HD floor. */
 export function getAppliedScale(width: number, height: number, requestedScale: ExportScale) {
-  return planExport(width, height, requestedScale, isIOSDevice(), isMobileDevice()).scale
+  return planExport(width, height, requestedScale, isIOSDevice(), isMobileDevice(), getLearnedMaxArea()).scale
 }
 
 function formatFromMime(mimeType: string, fallback: ExportFormat): ExportFormat {
@@ -149,12 +160,12 @@ let sharedPica: Pica | null = null
  * Lanczos resampling with a light sharpen. This is far crisper than the browser's
  * bilinear stretch. It is not AI super-resolution: it cannot invent new detail.
  */
-async function resizeSharp(image: HTMLImageElement, canvas: HTMLCanvasElement, scale: number) {
+async function resizeSharp(source: PhotoSource, canvas: HTMLCanvasElement, scale: number) {
   const sharpen = getUnsharpSettings(scale)
   try {
     // Batches are sequential; two resize workers limit peak memory for large photos.
     sharedPica ??= new Pica({ concurrency: 2 })
-    await sharedPica.resize(image, canvas, {
+    await sharedPica.resize(source, canvas, {
       quality: 3,
       unsharpAmount: sharpen.amount,
       unsharpRadius: sharpen.radius,
@@ -166,45 +177,46 @@ async function resizeSharp(image: HTMLImageElement, canvas: HTMLCanvasElement, s
     console.error('High-quality resize failed, using the browser resize instead.', resizeError)
     sharedPica = null
     const context = canvas.getContext('2d')
-    if (!context) throw new Error('Your browser could not prepare the exported image.')
+    if (!context) throw new CanvasRenderError('Your browser could not prepare the exported image.')
     context.clearRect(0, 0, canvas.width, canvas.height)
     context.imageSmoothingEnabled = true
     context.imageSmoothingQuality = 'high'
-    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    context.drawImage(source, 0, 0, canvas.width, canvas.height)
   }
 }
 
 /** Renders one photo at an exact scale. The caller decides the scale (see planExport). */
 export async function renderAtScale(
-  image: HTMLImageElement,
+  source: PhotoSource,
   settings: WatermarkSettings,
   scale: number,
   format: ExportFormat,
   autoFogColor: string,
   logo: HTMLImageElement | null,
 ): Promise<RenderedPhoto> {
-  if (image.naturalWidth === 0 || image.naturalHeight === 0) {
+  const size = sourceSize(source)
+  if (size.width === 0 || size.height === 0) {
     throw new Error('The selected photo has no readable image dimensions.')
   }
 
   const canvas = document.createElement('canvas')
-  canvas.width = Math.round(image.naturalWidth * scale)
-  canvas.height = Math.round(image.naturalHeight * scale)
+  canvas.width = Math.round(size.width * scale)
+  canvas.height = Math.round(size.height * scale)
 
   try {
     if (scale === 1) {
       const context = canvas.getContext('2d')
-      if (!context) throw new Error('Your browser could not prepare the exported image.')
-      context.drawImage(image, 0, 0)
+      if (!context) throw new CanvasRenderError('Your browser could not prepare the exported image.')
+      context.drawImage(source, 0, 0)
     } else {
-      await resizeSharp(image, canvas, scale)
+      await resizeSharp(source, canvas, scale)
     }
 
     // Before anything is drawn on top: make sure the browser really produced the whole photo.
-    assertRenderIsIntact(image, canvas)
+    assertRenderIsIntact(source, canvas)
 
     const context = canvas.getContext('2d')
-    if (!context) throw new Error('Your browser could not prepare the exported image.')
+    if (!context) throw new CanvasRenderError('Your browser could not prepare the exported image.')
 
     if (format === 'JPG') {
       // JPEG has no transparency. Without this, a transparent PNG photo turns black.
@@ -221,11 +233,16 @@ export async function renderAtScale(
     const mimeType = format === 'PNG' ? 'image/png' : format === 'WebP' ? 'image/webp' : 'image/jpeg'
     const blob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
-        result => result ? resolve(result) : reject(new Error('The browser could not create an export file. Try a smaller size.')),
+        result => result ? resolve(result) : reject(new CanvasRenderError('The browser could not create an export file. Try a smaller size.')),
         mimeType,
         format === 'PNG' ? undefined : EXPORT_QUALITY,
       )
     })
+
+    // A file written out short opens as a photo that stops halfway. Never hand one over.
+    if (!(await isBlobComplete(blob))) {
+      throw new CanvasRenderError('The browser could not finish writing this photo. Try a smaller size.')
+    }
 
     return {
       blob,
@@ -243,13 +260,14 @@ export async function renderAtScale(
 
 /** Plans the size for this device (HD floor included) and renders. */
 export async function renderWatermarkedPhoto(
-  image: HTMLImageElement,
+  source: PhotoSource,
   settings: WatermarkSettings,
   scale: ExportScale,
   format: ExportFormat,
   autoFogColor: string,
   logo: HTMLImageElement | null,
 ): Promise<RenderedPhoto> {
-  const plan = planExport(image.naturalWidth, image.naturalHeight, scale, isIOSDevice(), isMobileDevice())
-  return renderAtScale(image, settings, plan.scale, format, autoFogColor, logo)
+  const size = sourceSize(source)
+  const plan = planExport(size.width, size.height, scale, isIOSDevice(), isMobileDevice(), getLearnedMaxArea())
+  return renderAtScale(source, settings, plan.scale, format, autoFogColor, logo)
 }
