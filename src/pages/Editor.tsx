@@ -48,7 +48,9 @@ import { createPixelGate, getPixelCapacity, pickConcurrency } from '@/utils/expo
 import { createExportStore, removeStaleExports } from '@/utils/exportStore'
 import type { ExportStore } from '@/utils/exportStore'
 import { bytesInMemory, getMemoryBudget } from '@/utils/memoryBudget'
-import { HD_MIN_LONG_EDGE } from '@/utils/exportPlan'
+import { HD_MIN_LONG_EDGE, planExport } from '@/utils/exportPlan'
+import { describeExportOutlook, formatOutlook } from '@/utils/exportPreview'
+import { getLearnedMaxArea } from '@/utils/deviceLimits'
 import { buildStoredZip, planArchives } from '@/utils/zipWriter'
 import { getLogoLuminance, isIOSDevice, isMobileDevice } from '@/utils/watermarkRenderer'
 import { normalizeLogo, prepareLogo, prepareLogoWithReport } from '@/utils/logoPrep'
@@ -65,6 +67,7 @@ import {
   WatermarkKit,
 } from '@/utils/watermarkKits'
 import '@/styles/exportFlow.css'
+import '@/styles/exportOutlook.css'
 
 type WizardStep = 'watermark' | 'placement' | 'export' | 'processing' | 'complete'
 type PlacementTab = 'move' | 'look' | 'fog'
@@ -306,6 +309,22 @@ export default function Editor() {
     image.sourceHeight &&
     Math.max(image.sourceWidth, image.sourceHeight) < HD_MIN_LONG_EDGE,
   ).length
+  // What each size really produces on this device, so 4× is never a surprise.
+  const exportOutlooks = useMemo(() => {
+    if (step !== 'export') return null
+    const photos = images.map(image =>
+      image.sourceWidth && image.sourceHeight
+        ? { width: image.sourceWidth, height: image.sourceHeight }
+        : null,
+    )
+    const planner = (width: number, height: number, requested: number) =>
+      planExport(width, height, requested, isIOSDevice(), isMobileDevice(), getLearnedMaxArea())
+    return {
+      1: formatOutlook(describeExportOutlook(photos, 1, planner), 1),
+      2: formatOutlook(describeExportOutlook(photos, 2, planner), 2),
+      4: formatOutlook(describeExportOutlook(photos, 4, planner), 4),
+    } as const
+  }, [images, step])
   const sizeLabel = scale === 1 ? 'Source dimensions · 1920 px minimum' : `${scale}× export`
   const stepNumber = step === 'watermark' ? 2 : step === 'placement' ? 3 : step === 'export' ? 4 : 4
   const isComplete = step === 'complete'
@@ -1364,9 +1383,9 @@ export default function Editor() {
           </div>
           <div className="quality-options" role="radiogroup" aria-label="Export size">
             {([
-              { value: 1, title: 'Original size', description: 'Keeps source dimensions when possible; no 2×/4× enlargement.' },
-              { value: 2, title: '2× resolution', description: 'Doubles width and height with local resampling.' },
-              { value: 4, title: '4× resolution', description: 'Quadruples width and height with local resampling.' },
+              { value: 1, title: 'Original size', badge: 'Sharpest', description: 'No resizing, so nothing is softened. Photos under 1920 px are lifted to HD.' },
+              { value: 2, title: '2× resolution', badge: '', description: 'A bigger file for print or large screens. Adds pixels, not detail.' },
+              { value: 4, title: '4× resolution', badge: '', description: 'A very large file for big prints. Adds pixels, not detail.' },
             ] as const).map(option => (
               <button
                 key={option.value}
@@ -1377,8 +1396,11 @@ export default function Editor() {
               >
                 <span className="quality-radio">{scale === option.value && <span />}</span>
                 <span className="quality-option-copy">
-                  <strong>{option.title}</strong>
+                  <strong>{option.title}{option.badge && <em className="quality-option-badge">{option.badge}</em>}</strong>
                   <small>{option.description}</small>
+                  {exportOutlooks?.[option.value] && (
+                    <small className="quality-option-outlook">{exportOutlooks[option.value]}</small>
+                  )}
                 </span>
               </button>
             ))}

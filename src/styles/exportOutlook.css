@@ -1,0 +1,22 @@
+/* Export size screen: the "Sharpest" badge and the real-size line under each option. */
+.quality-option-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #d5ff3f;
+  color: #101015;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.quality-option-outlook {
+  margin-top: 3px;
+  color: #d5ff3f;
+  font-weight: 600;
+}
