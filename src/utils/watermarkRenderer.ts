@@ -3,6 +3,7 @@ import type { ExportFormat, ExportScale } from '@/utils/watermarkKits'
 import type { WatermarkSettings } from '@/utils/watermarkGeometry'
 import { planExport } from '@/utils/exportPlan'
 import { getUnsharpSettings } from '@/utils/clarity'
+import { assertRenderIsIntact } from '@/utils/renderIntegrity'
 import {
   DEFAULT_TEXT,
   getFogShape,
@@ -198,6 +199,9 @@ export async function renderAtScale(
     } else {
       await resizeSharp(image, canvas, scale)
     }
+
+    // Before anything is drawn on top: make sure the browser really produced the whole photo.
+    assertRenderIsIntact(image, canvas)
 
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Your browser could not prepare the exported image.')
