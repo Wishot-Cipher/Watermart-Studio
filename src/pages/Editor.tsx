@@ -30,6 +30,7 @@ import {
   fogGradientCss,
   getFogShape,
   getFontPx,
+  getMarkBase,
   getMarkBox,
   getTextShadow,
   hexToRgb,
@@ -42,9 +43,11 @@ import { createId, getUniqueArchiveFileName } from '@/utils/exportFiles'
 import { runBatchExport, summarizeItems } from '@/utils/batchExport'
 import type { ExportItem } from '@/utils/batchExport'
 import { exportOnePhoto } from '@/utils/exportPhoto'
+import { HD_MIN_LONG_EDGE } from '@/utils/exportPlan'
 import { buildStoredZip, planArchives } from '@/utils/zipWriter'
 import { getLogoLuminance } from '@/utils/watermarkRenderer'
-import { normalizeLogo, prepareLogo } from '@/utils/logoPrep'
+import { normalizeLogo, prepareLogo, prepareLogoWithReport } from '@/utils/logoPrep'
+import { createPhotoPreview } from '@/utils/imageLoader'
 import {
   ExportFormat,
   ExportScale,
@@ -197,6 +200,7 @@ export default function Editor() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const imageFrameRef = useRef<HTMLDivElement>(null)
   const previewImageRef = useRef<HTMLImageElement>(null)
+  const activePreviewRef = useRef<{ id: string; url: string } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const itemsRef = useRef<ExportItem[]>([])
   const exportContextRef = useRef<ExportContext | null>(null)
@@ -233,11 +237,13 @@ export default function Editor() {
   const [readability, setReadability] = useState<ReadabilityLabel>('Checking')
   const [autoFogColor, setAutoFogColor] = useState('#101015')
   const [previewBounds, setPreviewBounds] = useState<PreviewBounds>({ left: 0, top: 0, width: 0, height: 0 })
+  const [activePreview, setActivePreview] = useState<{ id: string; url: string } | null>(null)
   const [logoPreview, setLogoPreview] = useState<{
     sourceUrl: string
     url: string
     removeBackground: boolean
     image: HTMLImageElement
+    status: 'removed' | 'already-transparent' | 'none-found' | 'unchanged'
   } | null>(null)
 
   const [settings, setSettings] = useState<WatermarkSettings>(() => ({
@@ -259,8 +265,18 @@ export default function Editor() {
   }))
 
   const activeImage = images[currentIndex]
+  const activePhotoUrl = activeImage &&
+    activePreview?.id === activeImage.id &&
+    activePreviewRef.current?.url === activePreview.url
+    ? activePreview.url
+    : activeImage?.url ?? ''
   const photoCountLabel = `${images.length} ${images.length === 1 ? 'photo' : 'photos'}`
-  const sizeLabel = scale === 1 ? 'Original size · HD or better' : `${scale}× export`
+  const belowHdSourceCount = images.filter(image =>
+    image.sourceWidth &&
+    image.sourceHeight &&
+    Math.max(image.sourceWidth, image.sourceHeight) < HD_MIN_LONG_EDGE,
+  ).length
+  const sizeLabel = scale === 1 ? 'Source dimensions · 1920 px minimum' : `${scale}× export`
   const stepNumber = step === 'watermark' ? 2 : step === 'placement' ? 3 : step === 'export' ? 4 : 4
   const isComplete = step === 'complete'
   const summary = summarizeItems(items)
@@ -275,9 +291,10 @@ export default function Editor() {
   const logoAspect = settings.mode === 'logo' && preparedLogo
     ? preparedLogo.image.naturalHeight / preparedLogo.image.naturalWidth
     : 1
-  const visibleMarkBox = getMarkBox(settings, previewBounds.width, logoAspect)
-  const previewFogShape = getFogShape(visibleMarkBox, previewBounds.width, settings)
-  const previewFontSize = getFontPx(settings.size, previewBounds.width)
+  const markBase = getMarkBase(previewBounds.width, previewBounds.height)
+  const visibleMarkBox = getMarkBox(settings, markBase, logoAspect)
+  const previewFogShape = getFogShape(visibleMarkBox, markBase, settings)
+  const previewFontSize = getFontPx(settings.size, markBase)
   const textShadow = getTextShadow(previewFontSize)
 
   const updatePreviewBounds = useCallback(() => {
@@ -306,9 +323,42 @@ export default function Editor() {
 
   useEffect(() => {
     let isCurrent = true
+    const activeImageId = activeImage?.id
+    const activeImageFile = activeImage?.file
+    if (!activeImageId || !activeImageFile || step !== 'placement') return
+
+    void createPhotoPreview(activeImageFile)
+      .then(url => {
+        if (!isCurrent) {
+          URL.revokeObjectURL(url)
+          return
+        }
+        const previous = activePreviewRef.current
+        if (previous) URL.revokeObjectURL(previous.url)
+        const preview = { id: activeImageId, url }
+        activePreviewRef.current = preview
+        setActivePreview(preview)
+      })
+      .catch(previewError => {
+        console.error('Could not prepare the full-resolution photo preview.', previewError)
+        if (isCurrent) setNotice('Showing a smaller preview; the original photo will still be exported.')
+      })
+
+    return () => {
+      isCurrent = false
+      const preview = activePreviewRef.current
+      if (preview?.id === activeImageId) {
+        URL.revokeObjectURL(preview.url)
+        activePreviewRef.current = null
+      }
+    }
+  }, [activeImage?.file, activeImage?.id, step])
+
+  useEffect(() => {
+    let isCurrent = true
     if (!activeImage || step !== 'placement') return
 
-    void loadImage(activeImage.url)
+    void loadImage(activePhotoUrl)
       .then(image => analyzeReadability(
         image,
         settings,
@@ -327,7 +377,7 @@ export default function Editor() {
     return () => {
       isCurrent = false
     }
-  }, [activeImage, preparedLogo, settings, step])
+  }, [activeImage, activePhotoUrl, preparedLogo, settings, step])
 
   useEffect(() => {
     let isCurrent = true
@@ -336,8 +386,8 @@ export default function Editor() {
     if (settings.mode !== 'logo' || !sourceUrl) return
 
     void (async () => {
-      const url = await prepareLogo(sourceUrl, removeBackground)
-      return { url, image: await loadImage(url) }
+      const prepared = await prepareLogoWithReport(sourceUrl, removeBackground)
+      return { ...prepared, image: await loadImage(prepared.url) }
     })()
       .then(logo => {
         if (isCurrent) setLogoPreview({ sourceUrl, removeBackground, ...logo })
@@ -465,10 +515,10 @@ export default function Editor() {
     const reducedCount = result.done.filter(item => item.reducedFromRequest).length
     const liftedCount = result.done.filter(item => item.liftedToHd).length
     if (reducedCount > 0) {
-      notes.push(`${reducedCount} ${reducedCount === 1 ? 'photo was' : 'photos were'} saved smaller than ${scale}× because your device ran out of room.`)
+      notes.push(`${reducedCount} ${reducedCount === 1 ? 'photo was' : 'photos were'} saved smaller than ${scale}× to keep the export reliable.`)
     }
     if (liftedCount > 0) {
-      notes.push(`${liftedCount} small ${liftedCount === 1 ? 'photo was' : 'photos were'} lifted to Full HD.`)
+      notes.push(`${liftedCount} small ${liftedCount === 1 ? 'photo was' : 'photos were'} resized to a 1920 px minimum long edge; this increases pixel dimensions, not captured detail.`)
     }
     if (format === 'WebP' && result.done.some(item => item.actualFormat !== 'WebP')) {
       notes.push('This browser cannot make WebP, so those files were saved as PNG.')
@@ -823,6 +873,19 @@ export default function Editor() {
                   onChange={removeSolidBackground => updateSettings({ removeSolidBackground })}
                 />
               </div>
+              {settings.logoUrl && (
+                <p className="logo-preparation-status" role="status" aria-live="polite">
+                  {!preparedLogo
+                    ? 'Preparing logo…'
+                    : preparedLogo.status === 'none-found'
+                      ? 'No plain outer background was detected. The logo was kept intact.'
+                      : preparedLogo.status === 'already-transparent'
+                        ? 'This logo already has a transparent background.'
+                        : preparedLogo.status === 'removed'
+                          ? 'Background removed from the logo.'
+                          : 'Background removal is off.'}
+                </p>
+              )}
             </>
           ) : (
             <div className="text-watermark-fields">
@@ -890,7 +953,7 @@ export default function Editor() {
             <div className="placement-image-frame" ref={imageFrameRef}>
               <img
                 ref={previewImageRef}
-                src={activeImage.url}
+                src={activePhotoUrl}
                 alt={activeImage.file?.name || 'Selected photo'}
                 onLoad={updatePreviewBounds}
               />
@@ -1013,7 +1076,7 @@ export default function Editor() {
                       height: `${previewBounds.height * 3}px`,
                       left: `${44 - previewBounds.width * settings.x / 100 * 3}px`,
                       top: `${44 - previewBounds.height * settings.y / 100 * 3}px`,
-                      backgroundImage: `url("${activeImage.url}")`,
+                      backgroundImage: `url("${activePhotoUrl}")`,
                     }}
                   />
                   {settings.fogEnabled && (
@@ -1049,7 +1112,8 @@ export default function Editor() {
 
           <p className="placement-hint placement-secondary-hint">Same spot on all {images.length} {images.length === 1 ? 'photo' : 'photos'}.</p>
           <PlacementMiniPreviews
-            imageUrl={activeImage.url}
+            images={images}
+            activeImageId={activeImage.id}
             logoUrl={preparedLogo?.url ?? settings.logoUrl}
             settings={settings}
             autoFogColor={activeFogColor}
@@ -1197,14 +1261,14 @@ export default function Editor() {
           transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
         >
           <div className="wizard-intro">
-            <h1>Choose the quality</h1>
+            <h1>Choose export size</h1>
             <p>{photoCountLabel} with your watermark in place.</p>
           </div>
           <div className="quality-options" role="radiogroup" aria-label="Export size">
             {([
-              { value: 1, title: 'Original size', description: 'Fastest. Keeps every photo at full quality.' },
-              { value: 2, title: '2× resolution', description: 'Exports at twice the width and height.' },
-              { value: 4, title: '4× resolution', description: 'For larger prints and screens.' },
+              { value: 1, title: 'Original size', description: 'Keeps source dimensions when possible; no 2×/4× enlargement.' },
+              { value: 2, title: '2× resolution', description: 'Doubles width and height with local resampling.' },
+              { value: 4, title: '4× resolution', description: 'Quadruples width and height with local resampling.' },
             ] as const).map(option => (
               <button
                 key={option.value}
@@ -1237,7 +1301,9 @@ export default function Editor() {
             </div>
           </div>
           <p className="export-hd-note">
-            Every photo leaves at Full HD (1920 px) or larger, at 98% quality. Smaller photos are lifted to HD with sharp resizing, and PNG is lossless.
+            {belowHdSourceCount > 0 &&
+              `${belowHdSourceCount} of ${photoCountLabel} have source dimensions below 1920 px on the long edge. `}
+            2× and 4× increase pixel dimensions using local high-quality resizing; they cannot restore detail missing from the original, so low-resolution photos may still look soft when zoomed. PNG is lossless, but it does not add detail.
           </p>
           {error && <p className="wizard-error" role="alert">{error}</p>}
         </motion.main>

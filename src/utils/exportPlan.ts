@@ -1,9 +1,9 @@
 /**
  * Decides how big each exported photo should be.
  *
- * Quality promise: nothing leaves the app below Full HD (1920px on its long
- * edge). Small photos are lifted to HD, bigger photos are never shrunk, and
- * 2x / 4x multiply the original size on top of that.
+ * Output-size rule: nothing leaves the app below 1920 pixels on its long edge.
+ * This is a pixel-dimension floor, not a promise that upscaling restores detail.
+ * Bigger photos are never shrunk, and 2x / 4x multiply the original size on top.
  */
 
 export const HD_MIN_LONG_EDGE = 1920

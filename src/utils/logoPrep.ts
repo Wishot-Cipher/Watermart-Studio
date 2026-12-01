@@ -1,12 +1,20 @@
+import { removeBackground } from '@/utils/backgroundRemoval'
+import type { BackgroundStatus } from '@/utils/backgroundRemoval'
+
 /**
  * Logo preparation: everything that happens to a logo before it is placed.
  * - normalizeLogo: shrinks huge phone images so they are cheap to store and draw.
- * - prepareLogo: optionally removes a flat background, then trims empty edges,
- *   so the visible logo fills its box and "size" means what it says.
+ * - prepareLogo: optionally removes a plain background, then trims empty
+ *   edges, so the visible logo fills its box and "size" means what it says.
  */
 
 const MAX_LOGO_SIDE = 1024
 const TRIM_ALPHA_THRESHOLD = 8
+
+export interface PreparedLogo {
+  url: string
+  status: BackgroundStatus | 'unchanged'
+}
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -37,34 +45,6 @@ export async function normalizeLogo(dataUrl: string): Promise<string> {
   return canvas.toDataURL('image/png')
 }
 
-function removeFlatBackground(data: Uint8ClampedArray, width: number, height: number) {
-  const corners = [
-    0,
-    (width - 1) * 4,
-    (height - 1) * width * 4,
-    (height * width - 1) * 4,
-  ]
-
-  // A logo that is already transparent in its corners has nothing to remove.
-  // Without this check the "background" would be transparent black and
-  // every dark pixel of the logo would be deleted.
-  if (corners.every(index => data[index + 3] < 16)) return
-
-  const background = [0, 0, 0].map((_, channel) =>
-    Math.round(corners.reduce((sum, index) => sum + data[index + channel], 0) / corners.length),
-  )
-
-  for (let index = 0; index < data.length; index += 4) {
-    const distance = Math.sqrt(
-      (data[index] - background[0]) ** 2 +
-      (data[index + 1] - background[1]) ** 2 +
-      (data[index + 2] - background[2]) ** 2,
-    )
-    if (distance < 48) data[index + 3] = 0
-    else if (distance < 76) data[index + 3] = Math.round(data[index + 3] * ((distance - 48) / 28))
-  }
-}
-
 function findContentBounds(data: Uint8ClampedArray, width: number, height: number) {
   let minX = width
   let minY = height
@@ -84,8 +64,10 @@ function findContentBounds(data: Uint8ClampedArray, width: number, height: numbe
   return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 }
 }
 
-/** Returns a PNG data URL of the logo with its background removed (optional) and empty edges trimmed. */
-export async function prepareLogo(sourceUrl: string, removeBackground: boolean): Promise<string> {
+export async function prepareLogoWithReport(
+  sourceUrl: string,
+  shouldRemoveBackground: boolean,
+): Promise<PreparedLogo> {
   const image = await loadImage(sourceUrl)
   const canvas = createCanvas(image.naturalWidth, image.naturalHeight)
   const context = canvas.getContext('2d', { willReadFrequently: true })
@@ -93,7 +75,9 @@ export async function prepareLogo(sourceUrl: string, removeBackground: boolean):
 
   context.drawImage(image, 0, 0)
   const imageData = context.getImageData(0, 0, canvas.width, canvas.height)
-  if (removeBackground) removeFlatBackground(imageData.data, canvas.width, canvas.height)
+  const status = shouldRemoveBackground
+    ? removeBackground(imageData.data, canvas.width, canvas.height).status
+    : 'unchanged'
   context.putImageData(imageData, 0, 0)
 
   const bounds = findContentBounds(imageData.data, canvas.width, canvas.height)
@@ -101,11 +85,16 @@ export async function prepareLogo(sourceUrl: string, removeBackground: boolean):
     bounds.x === 0 && bounds.y === 0 &&
     bounds.width === canvas.width && bounds.height === canvas.height
   )
-  if (isAlreadyTight) return canvas.toDataURL('image/png')
+  if (isAlreadyTight) return { url: canvas.toDataURL('image/png'), status }
 
   const trimmed = createCanvas(bounds.width, bounds.height)
   const trimmedContext = trimmed.getContext('2d')
   if (!trimmedContext) throw new Error('Your browser could not process the logo image.')
   trimmedContext.drawImage(canvas, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
-  return trimmed.toDataURL('image/png')
+  return { url: trimmed.toDataURL('image/png'), status }
+}
+
+/** Returns a PNG data URL with optional background removal and transparent-edge trimming. */
+export async function prepareLogo(sourceUrl: string, shouldRemoveBackground: boolean): Promise<string> {
+  return (await prepareLogoWithReport(sourceUrl, shouldRemoveBackground)).url
 }

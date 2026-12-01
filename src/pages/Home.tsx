@@ -24,6 +24,7 @@ export default function Home() {
   const [isSelectingPhotos, setIsSelectingPhotos] = useState(searchParams.get('select') === '1')
   const [unselectedIds, setUnselectedIds] = useState<Set<string>>(() => new Set())
   const [fileError, setFileError] = useState('')
+  const [previewProgress, setPreviewProgress] = useState<{ done: number; total: number } | null>(null)
   const [savedKits] = useState(readWatermarkKits)
   const [recentBatches] = useState(readRecentBatches)
   const selectedImages = images.filter(image => !unselectedIds.has(image.id))
@@ -61,11 +62,14 @@ export default function Home() {
         : 'Some files were skipped because they are not images.',
     )
     setIsSelectingPhotos(true)
+    setPreviewProgress({ done: 0, total: imageFiles.length })
     try {
-      await addImages(imageFiles)
+      await addImages(imageFiles, (done, total) => setPreviewProgress({ done, total }))
     } catch (uploadError) {
       const message = uploadError instanceof Error ? uploadError.message : 'Could not load the selected photos.'
       setFileError(message)
+    } finally {
+      setPreviewProgress(null)
     }
   }
 
@@ -108,6 +112,16 @@ export default function Home() {
               No photos selected yet. Add photos to use this watermark.
             </p>
           )}
+          {previewProgress && (
+            <div className="photo-loading-progress" role="status" aria-live="polite">
+              <span>Preparing photo previews · {previewProgress.done} of {previewProgress.total}</span>
+              <progress
+                aria-label="Preparing photo previews"
+                max={previewProgress.total}
+                value={previewProgress.done}
+              />
+            </div>
+          )}
           <div className="photo-step-grid">
             {images.map((image, index) => {
               const isSelected = !unselectedIds.has(image.id)
@@ -129,7 +143,7 @@ export default function Home() {
                     })
                   }}
                 >
-                  <img src={image.url} alt="" />
+                  <img src={image.url} alt="" loading="lazy" />
                   {isSelected && (
                     <motion.span
                       className="photo-choice-check"
@@ -143,7 +157,7 @@ export default function Home() {
                 </motion.button>
               )
             })}
-            <motion.button className="photo-add-button" whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }} onClick={() => fileInputRef.current?.click()} aria-label="Add photos">
+            <motion.button className="photo-add-button" disabled={Boolean(previewProgress)} whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }} onClick={() => fileInputRef.current?.click()} aria-label="Add photos">
               <Plus size={22} aria-hidden="true" />
             </motion.button>
           </div>
@@ -153,7 +167,7 @@ export default function Home() {
         <footer className="photo-step-footer">
           <button
             className="photo-continue-button"
-            disabled={selectedImages.length === 0}
+            disabled={selectedImages.length === 0 || Boolean(previewProgress)}
             onClick={() => {
               setImages(selectedImages)
               setUnselectedIds(new Set())
@@ -170,6 +184,7 @@ export default function Home() {
           type="file"
           accept="image/*"
           multiple
+          disabled={Boolean(previewProgress)}
           onChange={event => {
             if (event.currentTarget.files) void handleFiles(event.currentTarget.files)
             event.currentTarget.value = ''

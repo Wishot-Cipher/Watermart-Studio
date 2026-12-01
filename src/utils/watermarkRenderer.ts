@@ -6,6 +6,7 @@ import {
   DEFAULT_TEXT,
   getFogShape,
   getFontPx,
+  getMarkBase,
   getMarkBox,
   getTextShadow,
   relativeLuminance,
@@ -48,13 +49,14 @@ export function drawWatermarkLayer(
   const { width, height } = context.canvas
   if (width === 0 || height === 0) return
 
+  const markBase = getMarkBase(width, height)
   const logoAspect = logo ? logo.naturalHeight / logo.naturalWidth : 1
-  const mark = getMarkBox(settings, width, logoAspect)
+  const mark = getMarkBox(settings, markBase, logoAspect)
   const x = settings.x / 100 * width
   const y = settings.y / 100 * height
 
   if (settings.fogEnabled) {
-    const fog = getFogShape(mark, width, settings)
+    const fog = getFogShape(mark, markBase, settings)
     const fogColor = settings.fogPreset === 'auto' ? autoFogColor : settings.fogColor
     context.save()
     context.translate(x, y)
@@ -76,7 +78,7 @@ export function drawWatermarkLayer(
   if (settings.mode === 'logo' && logo) {
     context.drawImage(logo, -mark.width / 2, -mark.height / 2, mark.width, mark.height)
   } else if (settings.mode === 'logo') {
-    const fontSize = getFontPx(settings.size, width)
+    const fontSize = getFontPx(settings.size, markBase)
     context.beginPath()
     context.arc(0, 0, fontSize * 1.1, 0, Math.PI * 2)
     context.strokeStyle = settings.color
@@ -88,7 +90,7 @@ export function drawWatermarkLayer(
     context.textBaseline = 'middle'
     context.fillText('W', 0, 0)
   } else {
-    const fontSize = getFontPx(settings.size, width)
+    const fontSize = getFontPx(settings.size, markBase)
     const shadow = getTextShadow(fontSize)
     context.font = `${TEXT_FONT_WEIGHT} ${fontSize}px ${TEXT_FONT_FAMILY}`
     context.textAlign = 'center'
@@ -140,22 +142,14 @@ let sharedPica: Pica | null = null
  * bilinear stretch. It is not AI super-resolution: it cannot invent new detail.
  */
 async function resizeSharp(image: HTMLImageElement, canvas: HTMLCanvasElement, isUpscale: boolean) {
-  try {
-    sharedPica ??= new Pica()
-    await sharedPica.resize(image, canvas, {
-      quality: 3,
-      unsharpAmount: isUpscale ? 90 : 0,
-      unsharpRadius: 0.6,
-      unsharpThreshold: 2,
-    })
-  } catch (resizeError) {
-    console.error('High-quality resize failed, using the browser resize instead.', resizeError)
-    const context = canvas.getContext('2d')
-    if (!context) throw new Error('Your browser could not prepare the exported image.')
-    context.imageSmoothingEnabled = true
-    context.imageSmoothingQuality = 'high'
-    context.drawImage(image, 0, 0, canvas.width, canvas.height)
-  }
+  // Batches are sequential; two resize workers limit peak memory for large photos.
+  sharedPica ??= new Pica({ concurrency: 2 })
+  await sharedPica.resize(image, canvas, {
+    quality: 3,
+    unsharpAmount: isUpscale ? 90 : 0,
+    unsharpRadius: 0.6,
+    unsharpThreshold: 2,
+  })
 }
 
 /** Renders one photo at an exact scale. The caller decides the scale (see planExport). */
