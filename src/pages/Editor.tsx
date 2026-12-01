@@ -759,7 +759,7 @@ export default function Editor() {
         packedBefore += group.length
         const isOnlyArchive = groups.length === 1 && partRef.current === 0 && summarizeItems(itemsRef.current).needsAttention === 0
         partRef.current += 1
-        triggerDownload(archive, isOnlyArchive ? 'watermart-batch.zip' : `watermart-batch-part-${partRef.current}.zip`)
+        triggerDownload(archive, isOnlyArchive ? 'Aplymac-batch.zip' : `Aplymac-batch-part-${partRef.current}.zip`)
         // Browsers drop back-to-back downloads, so space them out.
         if (groupIndex < groups.length - 1) await wait(800)
       }
@@ -780,7 +780,7 @@ export default function Editor() {
 
   const shareFiles = async () => {
     const files = readyItems.map(item => new File([item.blob], item.fileName, { type: item.blob.type }))
-    const shareData = { title: 'Watermarked photos', files }
+    const shareData = { title: 'Aplymac watermarked photos', files }
     if (!navigator.share || !navigator.canShare?.(shareData)) {
       setNotice('File sharing is not available in this browser. Save the batch to your device instead.')
       return
@@ -936,7 +936,7 @@ export default function Editor() {
           <strong>{step === 'watermark' ? 'Watermark' : step === 'placement' ? 'Placement' : 'Export'}</strong>
           <span>Step {stepNumber} of 4</span>
         </div>
-        <span className="wizard-header-spacer" aria-hidden="true" />
+        <img className="flow-brand-mark" src="/brand/mark-sign-dark.svg" alt="Aplymac" />
       </header>
       <StepProgress currentStep={stepNumber} />
 

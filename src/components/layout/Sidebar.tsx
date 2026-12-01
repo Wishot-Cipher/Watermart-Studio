@@ -147,14 +147,11 @@ export default function Sidebar() {
             className="flex items-center gap-3"
           >
             <div className="relative">
-              <div className="absolute inset-0 bg-linear-to-br from-[#1A7CFF] to-[#A24BFF] rounded-xl blur-lg opacity-50" />
-              <div className="relative w-10 h-10 bg-linear-to-br from-[#1A7CFF] to-[#A24BFF] rounded-xl flex items-center justify-center">
-                <Sparkles className="w-5 h-5 text-white" />
-              </div>
+              <img className="w-7 h-7 object-contain" src="/brand/mark-sign-dark.svg" alt="" />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-[#F4F8FF]">WaterMark Studio</h1>
-              <p className="text-xs text-[#9FB2C8]">Professional Edition</p>
+              <h1 className="text-lg font-bold text-[#F4F8FF]">Aplymac</h1>
+              <p className="text-xs text-[#9FB2C8]">Make It Yours</p>
             </div>
           </motion.div>
 

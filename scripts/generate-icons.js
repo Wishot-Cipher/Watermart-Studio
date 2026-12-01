@@ -10,7 +10,7 @@ if (!fs.existsSync(outputDir)) {
   fs.mkdirSync(outputDir, { recursive: true });
 }
 
-console.log('🎨 Generating PWA icons for WaterMark Studio...\n');
+console.log('🎨 Generating PWA icons for Aplymac...\n');
 
 sizes.forEach(size => {
   const canvas = createCanvas(size, size);

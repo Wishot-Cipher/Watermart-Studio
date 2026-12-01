@@ -1,6 +1,6 @@
-# Watermart Studio
+# Aplymac
 
-Watermart Studio is a browser-based photo watermarking app built with React, TypeScript, and Vite. Its mobile-first workflow takes a batch from photo selection through watermark design, placement, export, and completion.
+Aplymac is a browser-based photo watermarking studio built with React, TypeScript, and Vite. Make it yours with a mobile-first workflow that takes a batch from photo selection through watermark design, placement, export, and completion.
 
 ## Workflow
 
@@ -66,6 +66,10 @@ npm run preview
 ```
 
 `npm run build` runs the TypeScript project build before creating the Vite production bundle. Keep `noEmit` enabled in `tsconfig.json`: Vite handles bundling, and emitting JavaScript beside TypeScript source files can cause the dev server to resolve duplicate modules.
+
+## Search indexing
+
+The production build generates `robots.txt`, `sitemap.xml`, canonical/Open Graph URLs, and WebApplication structured data using Vercel's `VERCEL_PROJECT_PRODUCTION_URL`. For another host or local SEO verification, set `VITE_SITE_URL` to the public HTTPS origin before building. The sitemap currently lists the public home page; it does not include the interactive editor route.
 
 ## Current limitations
 

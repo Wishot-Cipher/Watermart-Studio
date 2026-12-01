@@ -112,7 +112,7 @@ export default function ExportProgress({
     <div className="wizard-processing">
       <header className="export-progress-header">
         <div className="export-progress-mark" aria-hidden="true">
-          <LoaderCircle size={22} />
+          <img src="/brand/mark-sign-dark.svg" alt="" />
         </div>
         <h1>{isCancelling ? 'Stopping your export' : 'Adding your watermark'}</h1>
         <p>{photoCountLabel} · {sizeLabel}</p>

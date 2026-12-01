@@ -86,13 +86,13 @@ function readArray<T>(key: string, isItem: (value: unknown) => value is T): T[] 
 
     const value: unknown = JSON.parse(stored)
     if (!Array.isArray(value)) {
-      console.error(`Ignoring invalid Watermart storage data for "${key}".`)
+      console.error(`Ignoring invalid Aplymac storage data for "${key}".`)
       return []
     }
 
     return value.filter(isItem)
   } catch (error) {
-    console.error(`Could not read Watermart storage key "${key}".`, error)
+    console.error(`Could not read Aplymac storage key "${key}".`, error)
     return []
   }
 }

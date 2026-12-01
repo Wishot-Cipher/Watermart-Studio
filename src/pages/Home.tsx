@@ -89,7 +89,7 @@ export default function Home() {
             <strong>Photos</strong>
             <span>Step 1 of 4</span>
           </div>
-          <span className="flow-header-spacer" aria-hidden="true" />
+          <img className="flow-brand-mark" src="/brand/mark-sign-dark.svg" alt="Aplymac" />
         </header>
         <StepProgress currentStep={1} />
 
@@ -198,8 +198,12 @@ export default function Home() {
     <div className="watermart-home">
       <header className="home-header">
         <div className="home-brand">
-          <span className="home-brand-mark" aria-hidden="true">W</span>
-          <span>Watermart</span>
+          <img
+            className="home-brand-mark"
+            src="/brand/mark-sign-dark.svg"
+            alt=""
+          />
+          <span className="home-brand-name">Aplymac</span>
         </div>
       </header>
 

@@ -13,12 +13,10 @@ export default function Header() {
       <div className="w-full">
         <div className="max-w-[1400px] w-full mx-auto flex flex-wrap items-center justify-between h-[72px] px-4 sm:px-6 lg:px-10">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl primary-gradient flex items-center justify-center shrink-0">
-              <span className="text-white font-semibold">WM</span>
-            </div>
+            <img className="w-7 h-7 shrink-0 object-contain" src="/brand/mark-sign-dark.svg" alt="" />
             <div className="truncate">
-              <div className="text-base font-semibold">WaterMark Studio</div>
-              <div className="text-xs text-[#9FB2C8] leading-tight">Create beautiful watermarks</div>
+              <div className="text-base font-semibold">Aplymac</div>
+              <div className="text-xs text-[#9FB2C8] leading-tight">Make It Yours</div>
             </div>
           </div>
 

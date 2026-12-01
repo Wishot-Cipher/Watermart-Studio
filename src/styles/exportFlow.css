@@ -23,8 +23,12 @@
   border: 1px solid rgba(213, 255, 63, 0.22);
   border-radius: 16px;
   background: rgba(213, 255, 63, 0.08);
-  color: #d5ff3f;
-  animation: export-progress-spin 2.4s linear infinite;
+}
+
+.export-progress-mark img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
 }
 
 @keyframes export-progress-spin {

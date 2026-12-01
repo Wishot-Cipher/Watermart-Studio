@@ -238,22 +238,28 @@
 
 .home-brand {
   align-items: center;
-  gap: 12px;
-  font-size: 23px;
-  font-weight: 750;
-  letter-spacing: -0.035em;
+  gap: 8px;
 }
 
 .home-brand-mark {
-  display: grid;
-  width: 52px;
-  height: 52px;
-  place-items: center;
-  border-radius: 17px;
-  background: #d5ff3f;
-  color: #101015;
-  font-size: 27px;
-  font-weight: 800;
+  display: block;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.home-brand-name {
+  color: #f7f7fb;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.flow-brand-mark {
+  width: 24px;
+  height: 24px;
+  justify-self: center;
+  object-fit: contain;
 }
 
 .home-content {

@@ -17,9 +17,9 @@ export function createExportFileName(
   sizeLabel: string,
   format: ExportFormat,
 ) {
-  const baseName = originalName?.replace(/\.[^/.]+$/, '') || `watermarked-${index + 1}`
+  const baseName = originalName?.replace(/\.[^/.]+$/, '') || `photo-${index + 1}`
   const sizePart = sizeLabel ? `-${sizeLabel}` : ''
-  return `${baseName}-watermarked${sizePart}.${format.toLowerCase()}`
+  return `Aplymac-${baseName}-watermarked${sizePart}.${format.toLowerCase()}`
 }
 
 export function getUniqueArchiveFileName(name: string, index: number, usedNames: Set<string>) {
