@@ -262,6 +262,18 @@
   object-fit: contain;
 }
 
+@media (max-width: 640px) {
+  .home-brand-mark {
+    width: 40px;
+    height: 40px;
+  }
+
+  .flow-brand-mark {
+    width: 32px;
+    height: 32px;
+  }
+}
+
 .home-content {
   display: flex;
   flex-direction: column;
