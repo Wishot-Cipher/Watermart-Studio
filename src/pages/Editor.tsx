@@ -43,9 +43,12 @@ import { createId, getUniqueArchiveFileName } from '@/utils/exportFiles'
 import { runBatchExport, summarizeItems } from '@/utils/batchExport'
 import type { ExportItem } from '@/utils/batchExport'
 import { exportOnePhoto } from '@/utils/exportPhoto'
+import { createExportStore, removeStaleExports } from '@/utils/exportStore'
+import type { ExportStore } from '@/utils/exportStore'
+import { bytesInMemory, getMemoryBudget } from '@/utils/memoryBudget'
 import { HD_MIN_LONG_EDGE } from '@/utils/exportPlan'
 import { buildStoredZip, planArchives } from '@/utils/zipWriter'
-import { getLogoLuminance } from '@/utils/watermarkRenderer'
+import { getLogoLuminance, isIOSDevice, isMobileDevice } from '@/utils/watermarkRenderer'
 import { normalizeLogo, prepareLogo, prepareLogoWithReport } from '@/utils/logoPrep'
 import { createPhotoPreview } from '@/utils/imageLoader'
 import {
@@ -205,7 +208,10 @@ export default function Editor() {
   const itemsRef = useRef<ExportItem[]>([])
   const exportContextRef = useRef<ExportContext | null>(null)
   const batchSavedRef = useRef(false)
+  const storeRef = useRef<ExportStore | null>(null)
+  const partRef = useRef(0)
   const [currentIndex, setCurrentIndex] = useState(0)
+  const [pausedForMemory, setPausedForMemory] = useState(false)
   const [step, setStep] = useState<WizardStep>('watermark')
   const [placementTab, setPlacementTab] = useState<PlacementTab>('move')
   const [nudgeAmount, setNudgeAmount] = useState(1)
@@ -282,6 +288,7 @@ export default function Editor() {
   const summary = summarizeItems(items)
   const readyItems = items.filter(isReadyItem)
   const readyCount = readyItems.length
+  const savedCount = items.filter(item => item.saved).length
   const readyCountLabel = `${readyCount} ${readyCount === 1 ? 'photo' : 'photos'}`
   const activeFogColor = settings.fogPreset === 'auto' ? autoFogColor : settings.fogColor
   const preparedLogo = logoPreview?.sourceUrl === settings.logoUrl &&
@@ -320,6 +327,16 @@ export default function Editor() {
 
   // Leaving the page mid-export stops the work instead of leaving it running unseen.
   useEffect(() => () => abortRef.current?.abort(), [])
+
+  // Finished photos may be kept in a private folder on disk. Clear old leftovers on arrival,
+  // and this batch's files a little after leaving (a download may still be reading them).
+  useEffect(() => {
+    void removeStaleExports()
+    return () => {
+      const store = storeRef.current
+      if (store) window.setTimeout(() => void store.dispose(), 120000)
+    }
+  }, [])
 
   useEffect(() => {
     let isCurrent = true
@@ -499,8 +516,9 @@ export default function Editor() {
     }
   }
 
-  const finishExport = async (cancelled: boolean) => {
+  const finishExport = async (cancelled: boolean, paused = false) => {
     const result = summarizeItems(itemsRef.current)
+    setPausedForMemory(paused)
 
     if (result.done.length === 0) {
       setStep('export')
@@ -512,6 +530,9 @@ export default function Editor() {
     }
 
     const notes: string[] = []
+    if (paused) {
+      notes.push('Paused so your device does not run out of memory. Save these photos, then tap Finish to carry on.')
+    }
     const reducedCount = result.done.filter(item => item.reducedFromRequest).length
     const liftedCount = result.done.filter(item => item.liftedToHd).length
     if (reducedCount > 0) {
@@ -561,31 +582,40 @@ export default function Editor() {
     setIsCancelling(false)
     setError('')
     setNotice('')
+    setPausedForMemory(false)
     setProgressInfo({ finished: 0, total: indices.length, current: '' })
     setStep('processing')
 
     try {
       const context = exportContextRef.current ?? await prepareExportContext()
       exportContextRef.current = context
+      const store = storeRef.current ?? (storeRef.current = createExportStore())
+      const budget = getMemoryBudget(isIOSDevice(), isMobileDevice())
 
       const outcome = await runBatchExport({
         items: itemsRef.current,
         indices,
         signal: controller.signal,
-        processPhoto: index => exportOnePhoto({
-          image: images[index],
-          index,
-          settings: context.exportSettings,
-          logo: context.logo,
-          fogColor: context.fogColor,
-          scale,
-          format,
-        }),
+        processPhoto: async index => {
+          const result = await exportOnePhoto({
+            image: images[index],
+            index,
+            settings: context.exportSettings,
+            logo: context.logo,
+            fogColor: context.fogColor,
+            scale,
+            format,
+          })
+          // Moves the finished file to disk when the browser allows, so 100+ photos do not pile up in memory.
+          const kept = await store.keep(result.fileName, result.blob)
+          return { ...result, blob: kept.blob, onDisk: kept.onDisk, storeKey: kept.key }
+        },
         onItem: patchItem,
         onProgress: (finished, total, current) => setProgressInfo({ finished, total, current }),
+        shouldPause: () => bytesInMemory(itemsRef.current) >= budget,
       })
 
-      await finishExport(outcome.cancelled)
+      await finishExport(outcome.cancelled, outcome.paused)
     } catch (exportError) {
       console.error('Watermark export failed.', exportError)
       setError(exportError instanceof Error ? exportError.message : 'Could not export this batch.')
@@ -605,6 +635,10 @@ export default function Editor() {
 
     exportContextRef.current = null
     batchSavedRef.current = false
+    partRef.current = 0
+    const previousStore = storeRef.current
+    if (previousStore) window.setTimeout(() => void previousStore.dispose(), 120000)
+    storeRef.current = null
     itemsRef.current = images.map((image, index) => ({
       id: image.id,
       label: image.file?.name ?? `Photo ${index + 1}`,
@@ -616,6 +650,10 @@ export default function Editor() {
 
   /** Re-runs only the photos that failed or were never reached. Finished photos are kept. */
   const retryUnfinished = () => {
+    if (bytesInMemory(itemsRef.current) >= getMemoryBudget(isIOSDevice(), isMobileDevice())) {
+      setError('Your device is nearly out of room. Tap "Save to gallery" first, then finish the rest.')
+      return
+    }
     const indices = itemsRef.current.flatMap((item, index) => item.status === 'done' ? [] : [index])
     if (indices.length > 0) void runExport(indices)
   }
@@ -629,9 +667,25 @@ export default function Editor() {
     if (packing || readyItems.length === 0) return
     setError('')
 
+    // Once a part is saved and the batch is not finished, its photos are let go to free memory.
+    const releaseSaved = () => {
+      if (summarizeItems(itemsRef.current).needsAttention === 0) return
+      const savedIds = new Set(readyItems.map(item => item.id))
+      const keys = readyItems.flatMap(item => item.storeKey ? [item.storeKey] : [])
+      itemsRef.current = itemsRef.current.map(item =>
+        savedIds.has(item.id) ? { ...item, blob: undefined, onDisk: false, storeKey: undefined, saved: true } : item
+      )
+      setItems(itemsRef.current)
+      setPausedForMemory(false)
+      // The download link is released after 60 s, so the disk copies stay a little longer.
+      const store = storeRef.current
+      if (store) window.setTimeout(() => keys.forEach(key => void store.remove(key)), 90000)
+    }
+
     try {
       if (readyItems.length === 1) {
         triggerDownload(readyItems[0].blob, readyItems[0].fileName)
+        releaseSaved()
         return
       }
 
@@ -650,16 +704,18 @@ export default function Editor() {
           onProgress: done => setPacking({ done: packedBefore + done, total: entries.length }),
         })
         packedBefore += group.length
-        triggerDownload(
-          archive,
-          groups.length === 1 ? 'watermart-batch.zip' : `watermart-batch-${groupIndex + 1}-of-${groups.length}.zip`,
-        )
+        const isOnlyArchive = groups.length === 1 && partRef.current === 0 && summarizeItems(itemsRef.current).needsAttention === 0
+        partRef.current += 1
+        triggerDownload(archive, isOnlyArchive ? 'watermart-batch.zip' : `watermart-batch-part-${partRef.current}.zip`)
         // Browsers drop back-to-back downloads, so space them out.
         if (groupIndex < groups.length - 1) await wait(800)
       }
 
+      releaseSaved()
       if (groups.length > 1) {
         setNotice(`This batch is large, so it was saved as ${groups.length} ZIP files. Allow multiple downloads if your browser asks.`)
+      } else if (summarizeItems(itemsRef.current).needsAttention > 0) {
+        setNotice('Saved. Tap Finish to carry on with the rest of your photos.')
       }
     } catch (downloadError) {
       console.error('Could not download the exported batch.', downloadError)
@@ -774,16 +830,22 @@ export default function Editor() {
             <Check size={24} aria-hidden="true" />
           </motion.div>
         </div>
-        <h1>{readyCountLabel} ready</h1>
+        <h1>{readyCount === 0 && savedCount > 0 && summary.needsAttention === 0 ? 'All saved' : `${readyCountLabel} ready`}</h1>
         <p>
           {summary.needsAttention === 0
             ? 'Your watermark is on every photo.'
             : 'Your watermark is on these photos. Save them now, then finish the rest.'}
         </p>
+        {savedCount > 0 && (
+          <p className="wizard-notice">
+            {savedCount} {savedCount === 1 ? 'photo is' : 'photos are'} already saved in earlier downloads.
+          </p>
+        )}
         <ExportIssues
           failed={summary.failed}
           remaining={summary.remaining}
           readyCount={readyCount}
+          paused={pausedForMemory}
           onRetry={retryUnfinished}
         />
         <div className="wizard-complete-actions">

@@ -2,6 +2,7 @@ import Pica from 'pica'
 import type { ExportFormat, ExportScale } from '@/utils/watermarkKits'
 import type { WatermarkSettings } from '@/utils/watermarkGeometry'
 import { planExport } from '@/utils/exportPlan'
+import { getUnsharpSettings } from '@/utils/clarity'
 import {
   DEFAULT_TEXT,
   getFogShape,
@@ -123,9 +124,15 @@ export function isIOSDevice() {
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 }
 
+/** Phones and tablets run out of memory long before desktops do, so they get smaller canvas limits. */
+export function isMobileDevice() {
+  const hints = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData
+  return hints?.mobile === true || /Android|Mobi|iP(hone|ad|od)/i.test(navigator.userAgent) || isIOSDevice()
+}
+
 /** The scale this device can safely export for a photo, including the HD floor. */
 export function getAppliedScale(width: number, height: number, requestedScale: ExportScale) {
-  return planExport(width, height, requestedScale, isIOSDevice()).scale
+  return planExport(width, height, requestedScale, isIOSDevice(), isMobileDevice()).scale
 }
 
 function formatFromMime(mimeType: string, fallback: ExportFormat): ExportFormat {
@@ -141,15 +148,29 @@ let sharedPica: Pica | null = null
  * Lanczos resampling with a light sharpen. This is far crisper than the browser's
  * bilinear stretch. It is not AI super-resolution: it cannot invent new detail.
  */
-async function resizeSharp(image: HTMLImageElement, canvas: HTMLCanvasElement, isUpscale: boolean) {
-  // Batches are sequential; two resize workers limit peak memory for large photos.
-  sharedPica ??= new Pica({ concurrency: 2 })
-  await sharedPica.resize(image, canvas, {
-    quality: 3,
-    unsharpAmount: isUpscale ? 90 : 0,
-    unsharpRadius: 0.6,
-    unsharpThreshold: 2,
-  })
+async function resizeSharp(image: HTMLImageElement, canvas: HTMLCanvasElement, scale: number) {
+  const sharpen = getUnsharpSettings(scale)
+  try {
+    // Batches are sequential; two resize workers limit peak memory for large photos.
+    sharedPica ??= new Pica({ concurrency: 2 })
+    await sharedPica.resize(image, canvas, {
+      quality: 3,
+      unsharpAmount: sharpen.amount,
+      unsharpRadius: sharpen.radius,
+      unsharpThreshold: sharpen.threshold,
+    })
+  } catch (resizeError) {
+    // If the high-quality resize cannot run (blocked worker, out of memory), one
+    // photo must not fail for it: fall back to the browser's own resize instead.
+    console.error('High-quality resize failed, using the browser resize instead.', resizeError)
+    sharedPica = null
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Your browser could not prepare the exported image.')
+    context.clearRect(0, 0, canvas.width, canvas.height)
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  }
 }
 
 /** Renders one photo at an exact scale. The caller decides the scale (see planExport). */
@@ -175,7 +196,7 @@ export async function renderAtScale(
       if (!context) throw new Error('Your browser could not prepare the exported image.')
       context.drawImage(image, 0, 0)
     } else {
-      await resizeSharp(image, canvas, scale > 1)
+      await resizeSharp(image, canvas, scale)
     }
 
     const context = canvas.getContext('2d')
@@ -225,6 +246,6 @@ export async function renderWatermarkedPhoto(
   autoFogColor: string,
   logo: HTMLImageElement | null,
 ): Promise<RenderedPhoto> {
-  const plan = planExport(image.naturalWidth, image.naturalHeight, scale, isIOSDevice())
+  const plan = planExport(image.naturalWidth, image.naturalHeight, scale, isIOSDevice(), isMobileDevice())
   return renderAtScale(image, settings, plan.scale, format, autoFogColor, logo)
 }

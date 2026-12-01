@@ -1,5 +1,5 @@
-import { removeBackground } from '@/utils/backgroundRemoval'
 import type { BackgroundStatus } from '@/utils/backgroundRemoval'
+import { removeBackgroundOffThread } from '@/utils/backgroundRemovalClient'
 
 /**
  * Logo preparation: everything that happens to a logo before it is placed.
@@ -76,7 +76,7 @@ export async function prepareLogoWithReport(
   context.drawImage(image, 0, 0)
   const imageData = context.getImageData(0, 0, canvas.width, canvas.height)
   const status = shouldRemoveBackground
-    ? removeBackground(imageData.data, canvas.width, canvas.height).status
+    ? (await removeBackgroundOffThread(imageData.data, canvas.width, canvas.height)).status
     : 'unchanged'
   context.putImageData(imageData, 0, 0)
 

@@ -3,7 +3,7 @@ import type { ProcessedPhoto } from '@/utils/batchExport'
 import { createExportFileName } from '@/utils/exportFiles'
 import { exportSizeLabel, planExport } from '@/utils/exportPlan'
 import type { WatermarkSettings } from '@/utils/watermarkGeometry'
-import { isIOSDevice, renderAtScale } from '@/utils/watermarkRenderer'
+import { isIOSDevice, isMobileDevice, renderAtScale } from '@/utils/watermarkRenderer'
 import type { ExportFormat, ExportScale } from '@/utils/watermarkKits'
 
 export function loadImageElement(url: string): Promise<HTMLImageElement> {
@@ -14,6 +14,8 @@ export function loadImageElement(url: string): Promise<HTMLImageElement> {
     image.src = url
   })
 }
+
+const RELEASED_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='
 
 function wait(milliseconds: number) {
   return new Promise<void>(resolve => setTimeout(resolve, milliseconds))
@@ -37,10 +39,11 @@ export interface ExportOnePhotoArgs {
 export async function exportOnePhoto(args: ExportOnePhotoArgs): Promise<ProcessedPhoto> {
   const { image, index, settings, logo, fogColor, scale, format } = args
   const objectUrl = image.file ? URL.createObjectURL(image.file) : null
+  let source: HTMLImageElement | null = null
 
   try {
-    const source = await loadImageElement(objectUrl ?? image.url)
-    const plan = planExport(source.naturalWidth, source.naturalHeight, scale, isIOSDevice())
+    source = await loadImageElement(objectUrl ?? image.url)
+    const plan = planExport(source.naturalWidth, source.naturalHeight, scale, isIOSDevice(), isMobileDevice())
 
     let appliedPlanScale = plan.scale
     let rendered
@@ -68,5 +71,8 @@ export async function exportOnePhoto(args: ExportOnePhotoArgs): Promise<Processe
     }
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl)
+    // Let go of the decoded pixels now. A 12 MP photo is about 48 MB, and Safari
+    // keeps it until the element is released, which adds up fast over 100 photos.
+    if (source) source.src = RELEASED_IMAGE
   }
 }

@@ -5,20 +5,24 @@ interface ExportIssuesProps {
   failed: ExportItem[]
   remaining: ExportItem[]
   readyCount: number
+  /** The batch stopped on purpose to protect the device's memory. */
+  paused?: boolean
   onRetry: () => void
 }
 
 const VISIBLE_ROWS = 5
 
 /** Shown on the done screen when some photos failed or the export was stopped early. */
-export default function ExportIssues({ failed, remaining, readyCount, onRetry }: ExportIssuesProps) {
+export default function ExportIssues({ failed, remaining, readyCount, paused = false, onRetry }: ExportIssuesProps) {
   const total = failed.length + remaining.length
   if (total === 0) return null
 
   const rows = [...failed, ...remaining]
   const hiddenCount = Math.max(0, rows.length - VISIBLE_ROWS)
   const onlyStopped = failed.length === 0
-  const heading = onlyStopped
+  const heading = paused
+    ? `Paused to protect your device · ${total} ${total === 1 ? 'photo' : 'photos'} left`
+    : onlyStopped
     ? `Stopped early · ${total} ${total === 1 ? 'photo' : 'photos'} left`
     : `${total} ${total === 1 ? 'photo needs' : 'photos need'} another go`
 
@@ -30,6 +34,7 @@ export default function ExportIssues({ failed, remaining, readyCount, onRetry }:
       </div>
       <p>
         {readyCount === 1 ? 'The other photo is' : `The other ${readyCount} photos are`} ready to save now.
+        {paused && ' Save them first to free up space, then carry on with the rest.'}
       </p>
       <ul className="export-issues-list">
         {rows.slice(0, VISIBLE_ROWS).map(item => (

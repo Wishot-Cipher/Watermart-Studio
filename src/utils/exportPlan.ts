@@ -12,6 +12,11 @@ export const HD_MIN_LONG_EDGE = 1920
 export const MAX_CANVAS_SIDE = 16384
 export const MAX_CANVAS_AREA = 100_000_000
 export const MAX_CANVAS_AREA_IOS = 16_777_216
+/**
+ * Android and other phones. A canvas is 4 bytes per pixel, so this is about 200 MB:
+ * enough for a 2x export of a 12 MP photo, far below what crashes a mid-range browser tab.
+ */
+export const MAX_CANVAS_AREA_MOBILE = 50_000_000
 
 export interface ExportPlan {
   /** Final canvas size divided by the source size. */
@@ -26,21 +31,27 @@ export interface ExportPlan {
   reducedFromRequest: boolean
 }
 
-export function maxSafeScale(width: number, height: number, isIOS: boolean) {
-  const maxArea = isIOS ? MAX_CANVAS_AREA_IOS : MAX_CANVAS_AREA
+export function maxSafeScale(width: number, height: number, isIOS: boolean, isMobile = false) {
+  const maxArea = isIOS ? MAX_CANVAS_AREA_IOS : isMobile ? MAX_CANVAS_AREA_MOBILE : MAX_CANVAS_AREA
   return Math.min(
     Math.sqrt(maxArea / (width * height)),
     MAX_CANVAS_SIDE / Math.max(width, height),
   )
 }
 
-export function planExport(width: number, height: number, requested: number, isIOS = false): ExportPlan {
+export function planExport(
+  width: number,
+  height: number,
+  requested: number,
+  isIOS = false,
+  isMobile = false,
+): ExportPlan {
   const longEdge = Math.max(width, height)
   const hdFloorScale = longEdge < HD_MIN_LONG_EDGE
     ? Math.ceil((HD_MIN_LONG_EDGE / longEdge) * 1000) / 1000
     : 1
   const wanted = Math.max(requested, hdFloorScale)
-  const limit = maxSafeScale(width, height, isIOS)
+  const limit = maxSafeScale(width, height, isIOS, isMobile)
 
   let scale = Math.min(wanted, limit)
   if (scale !== wanted) scale = Math.floor(scale * 1000) / 1000

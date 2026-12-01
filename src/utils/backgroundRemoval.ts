@@ -6,7 +6,8 @@ export interface BackgroundReport {
 }
 
 type Rgb = [number, number, number]
-type BackgroundModel = (x: number, y: number) => Rgb
+/** Writes the estimated background colour at (x, y) into `out`, so the pixel loops allocate nothing. */
+type BackgroundModel = (x: number, y: number, out: Rgb) => void
 
 const OPAQUE_ALPHA = 16
 const MIN_BORDER_AGREEMENT = 0.55
@@ -114,19 +115,27 @@ function createBackgroundModel(data: Uint8ClampedArray, width: number, height: n
   const p01 = corner(bottom[0], left[height - 1])
   const p11 = corner(bottom[width - 1], right[height - 1])
 
-  const estimate: BackgroundModel = (x, y) => {
+  const estimate: BackgroundModel = (x, y, out) => {
     const u = width > 1 ? x / (width - 1) : 0
     const v = height > 1 ? y / (height - 1) : 0
-    return [0, 1, 2].map(channel => {
+    const w00 = (1 - u) * (1 - v)
+    const w10 = u * (1 - v)
+    const w01 = (1 - u) * v
+    const w11 = u * v
+    const t = top[x]
+    const b = bottom[x]
+    const l = left[y]
+    const r = right[y]
+    for (let channel = 0; channel < 3; channel += 1) {
       const value =
-        (1 - v) * top[x][channel] + v * bottom[x][channel] +
-        (1 - u) * left[y][channel] + u * right[y][channel] -
-        ((1 - u) * (1 - v) * p00[channel] + u * (1 - v) * p10[channel] +
-          (1 - u) * v * p01[channel] + u * v * p11[channel])
-      return Math.min(255, Math.max(0, value))
-    }) as Rgb
+        (1 - v) * t[channel] + v * b[channel] +
+        (1 - u) * l[channel] + u * r[channel] -
+        (w00 * p00[channel] + w10 * p10[channel] + w01 * p01[channel] + w11 * p11[channel])
+      out[channel] = value < 0 ? 0 : value > 255 ? 255 : value
+    }
   }
 
+  const modelColor: Rgb = [0, 0, 0]
   let borderCount = 0
   let transparentCount = 0
   const residuals: number[] = []
@@ -139,9 +148,10 @@ function createBackgroundModel(data: Uint8ClampedArray, width: number, height: n
       return
     }
     borderCount += 1
+    estimate(x, y, modelColor)
     residuals.push(colorDistance(
       [data[index], data[index + 1], data[index + 2]],
-      estimate(x, y),
+      modelColor,
     ))
   })
 
@@ -171,13 +181,15 @@ export function removeBackground(
   const { estimate } = found
   const tolerance = Math.min(80, Math.max(30, found.p90 * 1.5 + 18))
   const pixelCount = width * height
+  const scratch: Rgb = [0, 0, 0]
   const distanceFromModel = (pixel: number) => {
     const x = pixel % width
+    estimate(x, (pixel - x) / width, scratch)
     const index = pixel * 4
-    return colorDistance(
-      [data[index], data[index + 1], data[index + 2]],
-      estimate(x, Math.floor(pixel / width)),
-    )
+    const red = data[index] - scratch[0]
+    const green = data[index + 1] - scratch[1]
+    const blue = data[index + 2] - scratch[2]
+    return Math.sqrt(red * red + green * green + blue * blue)
   }
 
   const background = new Uint8Array(pixelCount)
@@ -190,6 +202,12 @@ export function removeBackground(
     queue[tail] = pixel
     tail += 1
   }
+  const visit = (next: number) => {
+    if (!background[next] &&
+      (data[next * 4 + 3] < OPAQUE_ALPHA || distanceFromModel(next) <= tolerance)) {
+      enqueue(next)
+    }
+  }
 
   forEachBorderPixel(width, height, pixel => {
     if (data[pixel * 4 + 3] < OPAQUE_ALPHA || distanceFromModel(pixel) <= tolerance) enqueue(pixel)
@@ -199,27 +217,19 @@ export function removeBackground(
     const pixel = queue[head]
     head += 1
     const x = pixel % width
-    const neighbors = [
-      x > 0 ? pixel - 1 : -1,
-      x < width - 1 ? pixel + 1 : -1,
-      pixel >= width ? pixel - width : -1,
-      pixel + width < pixelCount ? pixel + width : -1,
-    ]
-    for (const next of neighbors) {
-      if (next >= 0 && !background[next] &&
-        (data[next * 4 + 3] < OPAQUE_ALPHA || distanceFromModel(next) <= tolerance)) {
-        enqueue(next)
-      }
-    }
+    if (x > 0) visit(pixel - 1)
+    if (x < width - 1) visit(pixel + 1)
+    if (pixel >= width) visit(pixel - width)
+    if (pixel + width < pixelCount) visit(pixel + width)
   }
 
   removeSmallInteriorPockets(data, width, height, background, distanceFromModel, tolerance)
   softenBackgroundEdge(data, width, height, background, estimate, tolerance)
 
-  const sample = estimate(Math.floor(width / 2), 0)
+  estimate(Math.floor(width / 2), 0, scratch)
   return {
     status: 'removed',
-    background: [Math.round(sample[0]), Math.round(sample[1]), Math.round(sample[2])],
+    background: [Math.round(scratch[0]), Math.round(scratch[1]), Math.round(scratch[2])],
   }
 }
 
@@ -249,18 +259,16 @@ function removeSmallInteriorPockets(
       const x = pixel % width
       const y = Math.floor(pixel / width)
       if (x === 0 || x === width - 1 || y === 0 || y === height - 1) touchesBorder = true
-      const neighbors = [
-        x > 0 ? pixel - 1 : -1,
-        x < width - 1 ? pixel + 1 : -1,
-        y > 0 ? pixel - width : -1,
-        y < height - 1 ? pixel + width : -1,
-      ]
-      for (const next of neighbors) {
-        if (next < 0 || visited[next] || background[next] ||
-          distanceFromModel(next) > tolerance * 0.8) continue
+      const grow = (next: number) => {
+        if (visited[next] || background[next] ||
+          distanceFromModel(next) > tolerance * 0.8) return
         visited[next] = 1
         queue[tail++] = next
       }
+      if (x > 0) grow(pixel - 1)
+      if (x < width - 1) grow(pixel + 1)
+      if (y > 0) grow(pixel - width)
+      if (y < height - 1) grow(pixel + width)
     }
 
     if (!touchesBorder && tail <= limit) {
@@ -295,6 +303,7 @@ function softenBackgroundEdge(
 
   const low = tolerance * 0.5
   const high = tolerance * 2
+  const model: Rgb = [0, 0, 0]
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
     const index = pixel * 4
     if (background[pixel]) {
@@ -304,7 +313,7 @@ function softenBackgroundEdge(
     if (!edge[pixel]) continue
 
     const x = pixel % width
-    const model = estimate(x, Math.floor(pixel / width))
+    estimate(x, Math.floor(pixel / width), model)
     const distance = colorDistance(
       [data[index], data[index + 1], data[index + 2]],
       model,

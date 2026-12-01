@@ -24,6 +24,12 @@ export interface ExportItem {
   liftedToHd?: boolean
   /** The format actually produced. Safari cannot make WebP and falls back to PNG. */
   actualFormat?: 'JPG' | 'PNG' | 'WebP'
+  /** The finished file lives on disk (see exportStore.ts), so it does not count against memory. */
+  onDisk?: boolean
+  /** Where the disk copy is kept, so it can be deleted once the photo is saved. */
+  storeKey?: string
+  /** Already downloaded in an earlier ZIP. Its data has been released to free memory. */
+  saved?: boolean
 }
 
 export interface ProcessedPhoto {
@@ -34,6 +40,8 @@ export interface ProcessedPhoto {
   reducedFromRequest: boolean
   liftedToHd: boolean
   actualFormat: 'JPG' | 'PNG' | 'WebP'
+  onDisk?: boolean
+  storeKey?: string
 }
 
 export interface RunBatchOptions {
@@ -44,10 +52,17 @@ export interface RunBatchOptions {
   processPhoto: (index: number) => Promise<ProcessedPhoto>
   onItem: (index: number, patch: Partial<ExportItem>) => void
   onProgress: (finished: number, total: number, currentLabel: string) => void
+  /**
+   * Checked after every photo. Return true when the device is close to running out
+   * of memory: the batch stops cleanly so the person can save a part and carry on.
+   */
+  shouldPause?: () => boolean
 }
 
 export interface RunBatchResult {
   cancelled: boolean
+  /** Stopped early on purpose to protect memory. Everything finished is kept. */
+  paused: boolean
 }
 
 /** Lets the page paint and handle taps (Cancel!) between photos. */
@@ -69,12 +84,12 @@ export function describeExportError(error: unknown) {
 }
 
 export async function runBatchExport(options: RunBatchOptions): Promise<RunBatchResult> {
-  const { items, indices, signal, processPhoto, onItem, onProgress } = options
+  const { items, indices, signal, processPhoto, onItem, onProgress, shouldPause } = options
   let finished = 0
   onProgress(0, indices.length, items[indices[0]]?.label ?? '')
 
   for (const index of indices) {
-    if (signal.aborted) return { cancelled: true }
+    if (signal.aborted) return { cancelled: true, paused: false }
 
     const label = items[index].label
     onItem(index, { status: 'working', error: undefined })
@@ -91,9 +106,11 @@ export async function runBatchExport(options: RunBatchOptions): Promise<RunBatch
     finished += 1
     onProgress(finished, indices.length, label)
     await yieldToMain()
+
+    if (finished < indices.length && shouldPause?.()) return { cancelled: false, paused: true }
   }
 
-  return { cancelled: signal.aborted && finished < indices.length }
+  return { cancelled: signal.aborted && finished < indices.length, paused: false }
 }
 
 export function summarizeItems(items: ExportItem[]) {
