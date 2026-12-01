@@ -49,6 +49,7 @@ export const POSITION_LIMITS = { min: 3, max: 97 } as const
 export const GUIDE_LINES = [12, 50, 88] as const
 export const ANCHOR_POSITIONS = [14, 50, 86] as const
 export const SNAP_THRESHOLD = 1.8
+export const MARK_BASE_RATIO = 4 / 3
 
 const TEXT_SIZE_FACTOR = 0.12
 /** At size 100 a logo spans 60% of the photo width (it was 28%, so it never looked big). */
@@ -104,6 +105,10 @@ export function resolveFogColor(preset: FogPreset, customColor: string, markLumi
 
 export function getFontPx(size: number, photoWidth: number) {
   return photoWidth * (size / 100) * TEXT_SIZE_FACTOR
+}
+
+export function getMarkBase(width: number, height: number) {
+  return Math.min(width, height) * MARK_BASE_RATIO
 }
 
 export function measureTextWidth(text: string, fontPx: number) {
