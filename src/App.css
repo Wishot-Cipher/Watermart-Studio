@@ -243,34 +243,34 @@
 
 .home-brand-mark {
   display: block;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
 }
 
 .home-brand-name {
   color: #f7f7fb;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.025em;
 }
 
 .flow-brand-mark {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   justify-self: center;
   object-fit: contain;
 }
 
 @media (max-width: 640px) {
   .home-brand-mark {
-    width: 40px;
-    height: 40px;
+    width: 48px;
+    height: 48px;
   }
 
   .flow-brand-mark {
-    width: 32px;
-    height: 32px;
+    width: 38px;
+    height: 38px;
   }
 }
 
