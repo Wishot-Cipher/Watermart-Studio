@@ -222,6 +222,7 @@ export default function Editor() {
   const [nudgeAmount, setNudgeAmount] = useState(1)
   const [isDraggingMark, setIsDraggingMark] = useState(false)
   const [guidesOn, setGuidesOn] = useState(true)
+  const [sampleOnPhoto, setSampleOnPhoto] = useState(true)
   const [snapX, setSnapX] = useState<number | null>(null)
   const [snapY, setSnapY] = useState<number | null>(null)
   const recentBatch = useMemo(() => {
@@ -966,13 +967,25 @@ export default function Editor() {
             ))}
           </div>
 
-          <div className="watermark-sample checkerboard">
+          <div
+            className={`watermark-sample ${sampleOnPhoto && activePhotoUrl ? 'is-on-photo' : 'checkerboard'}`}
+            style={sampleOnPhoto && activePhotoUrl ? { backgroundImage: `url("${activePhotoUrl}")` } : undefined}
+          >
             {settings.mode === 'logo' ? (
               settings.logoUrl
                 ? <img src={preparedLogo?.url ?? settings.logoUrl} alt="Your logo" />
                 : <span className="logo-placeholder">W</span>
             ) : (
               <span style={{ color: settings.color }}>{settings.text || 'YOUR BRAND'}</span>
+            )}
+            {activePhotoUrl && (
+              <button
+                className="sample-backdrop-toggle"
+                aria-pressed={sampleOnPhoto}
+                onClick={() => setSampleOnPhoto(value => !value)}
+              >
+                {sampleOnPhoto ? 'On your photo' : 'On plain'}
+              </button>
             )}
           </div>
 
