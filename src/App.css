@@ -806,6 +806,38 @@
   display: none;
 }
 
+.placement-step {
+  /* Not a scroll box, so the photo below can stick to the top of the page. */
+  overflow: visible;
+}
+
+.placement-stage {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin: 0 -16px 6px;
+  padding: 4px 16px 12px;
+  background: linear-gradient(var(--color-bg-dark) calc(100% - 12px), rgba(11, 11, 20, 0));
+}
+
+.placement-stage .placement-image-frame,
+.placement-stage .placement-image-frame > img {
+  max-height: 32vh;
+}
+
+/* Only when there is room: a short phone held sideways keeps the normal scrolling layout. */
+@media (max-height: 619px) {
+  .placement-stage {
+    position: static;
+    background: none;
+  }
+
+  .placement-stage .placement-image-frame,
+  .placement-stage .placement-image-frame > img {
+    max-height: 36vh;
+  }
+}
+
 .placement-topline {
   display: flex;
   min-height: 30px;

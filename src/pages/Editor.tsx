@@ -1051,6 +1051,8 @@ export default function Editor() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
         >
+          {/* The photo stays on screen while the controls below scroll, so every nudge can be seen. */}
+          <div className="placement-stage">
           <div className="placement-topline">
             <span className="placement-watermark-name">
               {settings.mode === 'logo' ? 'Logo watermark' : settings.text || 'YOUR BRAND'}
@@ -1065,7 +1067,7 @@ export default function Editor() {
             </div>
           </div>
 
-          <p className="placement-hint">Same spot, same fog on every photo. Drag the mark to move it.</p>
+          <p className="placement-hint">Drag the mark to move it.</p>
           <div className="placement-preview-wrap">
             <div className="placement-image-frame" ref={imageFrameRef}>
               <img
@@ -1225,6 +1227,7 @@ export default function Editor() {
                 </div>
               )}
             </div>
+          </div>
           </div>
 
           <p className="placement-hint placement-secondary-hint">Same spot on all {images.length} {images.length === 1 ? 'photo' : 'photos'}.</p>
