@@ -5,7 +5,7 @@ import { planExport } from '@/utils/exportPlan'
 import { getUnsharpSettings } from '@/utils/clarity'
 import { getLearnedMaxArea } from '@/utils/deviceLimits'
 import { isBlobComplete } from '@/utils/blobIntegrity'
-import { assertRenderIsIntact, CanvasRenderError } from '@/utils/renderIntegrity'
+import { assertRenderIsIntact, CanvasRenderError, shouldVerifyRender } from '@/utils/renderIntegrity'
 import {
   DEFAULT_TEXT,
   getFogShape,
@@ -213,7 +213,9 @@ export async function renderAtScale(
     }
 
     // Before anything is drawn on top: make sure the browser really produced the whole photo.
-    assertRenderIsIntact(source, canvas)
+    if (shouldVerifyRender(scale, canvas.width, canvas.height, isIOSDevice(), isMobileDevice())) {
+      assertRenderIsIntact(source, canvas)
+    }
 
     const context = canvas.getContext('2d')
     if (!context) throw new CanvasRenderError('Your browser could not prepare the exported image.')

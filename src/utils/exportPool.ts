@@ -10,7 +10,19 @@
  *    runs (alone), it is never refused.
  */
 
+/** For testing and tuning only: localStorage "aplymac-export-workers" forces the number of photos in flight. */
+function readOverride(): number | null {
+  try {
+    const value = Number(localStorage.getItem('aplymac-export-workers'))
+    return Number.isInteger(value) && value >= 1 && value <= 12 ? value : null
+  } catch {
+    return null
+  }
+}
+
 export function pickConcurrency(isIOS: boolean, isMobile: boolean, cores?: number): number {
+  const forced = typeof localStorage !== 'undefined' ? readOverride() : null
+  if (forced !== null) return forced
   const detected = cores ?? (typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined)
   const count = typeof detected === 'number' && Number.isFinite(detected) && detected > 0 ? detected : 4
   if (isIOS) return 1
