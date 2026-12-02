@@ -56,7 +56,8 @@
 
 /* Base styles */
 html, body {
-  overflow-x: hidden;
+  /* clip (not hidden) so the page, not <body>, scrolls and sticky footers stay on screen */
+  overflow-x: clip;
   max-width: 100vw;
   background: var(--color-bg-dark);
   color: var(--color-text-primary);

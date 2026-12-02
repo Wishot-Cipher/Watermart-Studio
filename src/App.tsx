@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import './App.css'
 import Layout from './components/layout/Layout'
 import { ImagesProvider } from './contexts/ImagesContext'
+import InstallBanner from './components/InstallBanner'
 import Editor from './pages/Editor'
 import HomePage from './pages/Home'
 
@@ -9,6 +10,7 @@ export default function App() {
   return (
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <ImagesProvider>
+        <InstallBanner />
         <Layout>
           <Routes>
             <Route path="/" element={<HomePage />} />

@@ -71,6 +71,9 @@ export default defineConfig({
       includeAssets: [
         'brand/mark-sign-light.svg',
         'brand/mark-sign-dark.svg',
+        'icons/apple-touch-icon.png',
+        'icons/favicon-32.png',
+        'icons/favicon-48.png',
       ],
       manifest: {
         name: 'Aplymac — Make It Yours',
@@ -79,13 +82,17 @@ export default defineConfig({
         theme_color: '#0b0b14',
         background_color: '#0b0b14',
         display: 'standalone',
-        orientation: 'portrait-primary',
-        icons: [{
-          src: '/brand/mark-sign-light.svg',
-          sizes: 'any',
-          type: 'image/svg+xml',
-          purpose: 'any',
-        }]
+        orientation: 'any',
+        id: '/',
+        start_url: '/',
+        scope: '/',
+        lang: 'en',
+        categories: ['photo', 'productivity', 'utilities'],
+        icons: [
+          { src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 5000000,
