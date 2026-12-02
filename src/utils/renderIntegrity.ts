@@ -119,3 +119,18 @@ export function assertRenderIsIntact(image: Drawable, canvas: HTMLCanvasElement)
     throw new RenderIntegrityError(canvas.width, canvas.height, average, badCells)
   }
 }
+
+/** Largest canvas iPhones draw reliably. Anything bigger is where tiles can go missing. */
+const SAFE_CANVAS_PIXELS = 16_777_216
+
+/**
+ * Whether a render needs the check at all. The check costs about as much as decoding the photo,
+ * and a plain 1x copy on a desktop browser has nothing that can go wrong: it is the photo drawn
+ * as it is, at a size the browser handles easily. Phones, enlargements and very large canvases
+ * are always checked.
+ */
+export function shouldVerifyRender(scale: number, width: number, height: number, isIOS: boolean, isMobile: boolean) {
+  if (isIOS || isMobile) return true
+  if (scale !== 1) return true
+  return width * height > SAFE_CANVAS_PIXELS
+}
