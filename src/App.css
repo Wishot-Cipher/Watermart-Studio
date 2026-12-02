@@ -434,8 +434,10 @@
 
 .brand-kit-copy,
 .recent-batch-copy {
+  display: flex;
+  min-width: 0;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .brand-kit-copy {
