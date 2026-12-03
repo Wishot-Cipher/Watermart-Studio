@@ -201,6 +201,12 @@ function createKitSnapshot(id: string, name: string, settings: WatermarkSettings
   }
 }
 
+const FORMAT_HINTS = {
+  JPG: 'Smallest files, great for photos. The best choice for most people.',
+  PNG: 'Lossless, so it keeps every pixel. Files are much larger.',
+  WebP: 'Small files with high quality. Safari saves PNG instead.',
+} as const
+
 export default function Editor() {
   const navigate = useNavigate()
   const prefersReducedMotion = useReducedMotion()
@@ -1432,11 +1438,15 @@ export default function Editor() {
               ))}
             </div>
           </div>
-          <p className="export-hd-note">
-            {belowHdSourceCount > 0 &&
-              `${belowHdSourceCount} of ${photoCountLabel} have source dimensions below 1920 px on the long edge. `}
-            2× and 4× increase pixel dimensions using local high-quality resizing; they cannot restore detail missing from the original, so low-resolution photos may still look soft when zoomed. PNG is lossless, but it does not add detail.
-          </p>
+          <p className="format-hint" aria-live="polite">{FORMAT_HINTS[format]}</p>
+          <details className="export-details">
+            <summary>What do 2× and 4× do?</summary>
+            <p>
+              {belowHdSourceCount > 0 &&
+                `${belowHdSourceCount} of ${photoCountLabel} have source dimensions below 1920 px on the long edge. `}
+              2× and 4× increase pixel dimensions using local high-quality resizing; they cannot restore detail missing from the original, so low-resolution photos may still look soft when zoomed. PNG is lossless, but it does not add detail.
+            </p>
+          </details>
           {error && <p className="wizard-error" role="alert">{error}</p>}
         </motion.main>
       )}
