@@ -1,6 +1,8 @@
 import '@/styles/homeMotion.css'
+import '@/styles/credits.css'
+import { CREDITS_LIVE } from '@/config/features'
 import { useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowLeft, Check, Image as ImageIcon, Plus, Upload } from 'lucide-react'
 import StepProgress from '@/components/flow/StepProgress'
@@ -206,6 +208,10 @@ export default function Home() {
           />
           <span className="home-brand-name">Aplymac</span>
         </div>
+        <Link className="home-credits-chip" to="/credits" aria-label="Credits">
+          Credits
+          {!CREDITS_LIVE && <small>Soon 🚧</small>}
+        </Link>
       </header>
 
       <main className="home-content">
