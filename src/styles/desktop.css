@@ -92,6 +92,12 @@
     border-radius: 20px;
   }
 
+  /* There is room beside the controls, so the photo never needs to shrink on desktop. */
+  .placement-stage.is-compact .placement-image-frame,
+  .placement-stage.is-compact .placement-image-frame > img {
+    max-height: min(72vh, 760px);
+  }
+
   /* ---------- Export: sizes left, format and notes right ---------- */
   .export-step {
     display: grid;

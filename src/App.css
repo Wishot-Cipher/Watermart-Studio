@@ -822,7 +822,18 @@
 
 .placement-stage .placement-image-frame,
 .placement-stage .placement-image-frame > img {
-  max-height: 32vh;
+  max-height: 44vh;
+}
+
+/* On Look and Fog the sliders need room, so the pinned photo shrinks; on Move it stays large for dragging. */
+.placement-stage.is-compact .placement-image-frame,
+.placement-stage.is-compact .placement-image-frame > img {
+  max-height: 27vh;
+}
+
+.placement-stage .placement-image-frame,
+.placement-stage .placement-image-frame > img {
+  transition: max-height 200ms ease;
 }
 
 /* Only when there is room: a short phone held sideways keeps the normal scrolling layout. */
@@ -834,7 +845,7 @@
 
   .placement-stage .placement-image-frame,
   .placement-stage .placement-image-frame > img {
-    max-height: 36vh;
+    max-height: 50vh;
   }
 }
 
