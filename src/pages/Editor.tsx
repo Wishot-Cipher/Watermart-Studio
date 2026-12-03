@@ -14,6 +14,7 @@ import {
 import StepProgress from '@/components/flow/StepProgress'
 import PlacementMiniPreviews from '@/components/flow/PlacementMiniPreviews'
 import ExportIssues from '@/components/flow/ExportIssues'
+import ExportStats from '@/components/flow/ExportStats'
 import ExportProgress from '@/components/flow/ExportProgress'
 import type { ExportProgressPhoto } from '@/components/flow/ExportProgress'
 import Switch from '@/components/flow/Switch'
@@ -897,6 +898,14 @@ export default function Editor() {
             ? 'Your watermark is on every photo.'
             : 'Your watermark is on these photos. Save them now, then finish the rest.'}
         </p>
+        {readyCount > 0 && (
+          <ExportStats
+            bytes={readyItems.reduce((total, item) => total + (item.blob?.size ?? 0), 0)}
+            format={readyItems[0].actualFormat ?? format}
+            width={readyItems[0].width}
+            height={readyItems[0].height}
+          />
+        )}
         {savedCount > 0 && (
           <p className="wizard-notice">
             {savedCount} {savedCount === 1 ? 'photo is' : 'photos are'} already saved in earlier downloads.
