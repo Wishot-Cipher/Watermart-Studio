@@ -2125,6 +2125,7 @@
   .export-details summary::after {
     transition: none;
   }
+}
 
 /* Watermark step: see the mark on a real photo, with a way back to the plain backdrop */
 .watermark-sample {
