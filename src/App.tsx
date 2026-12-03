@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import './App.css'
+import './styles/desktop.css'
 import Layout from './components/layout/Layout'
 import { ImagesProvider } from './contexts/ImagesContext'
 import InstallBanner from './components/InstallBanner'

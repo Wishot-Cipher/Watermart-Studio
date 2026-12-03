@@ -229,7 +229,8 @@ export default function Editor() {
   const [nudgeAmount, setNudgeAmount] = useState(1)
   const [isDraggingMark, setIsDraggingMark] = useState(false)
   const [guidesOn, setGuidesOn] = useState(true)
-  const [sampleOnPhoto, setSampleOnPhoto] = useState(true)
+  // 'auto' = plain backdrop for logos (to judge transparency), your photo for text, until the person chooses.
+  const [sampleChoice, setSampleChoice] = useState<'auto' | 'photo' | 'plain'>('auto')
   const [snapX, setSnapX] = useState<number | null>(null)
   const [snapY, setSnapY] = useState<number | null>(null)
   const recentBatch = useMemo(() => {
@@ -311,6 +312,8 @@ export default function Editor() {
     activePreviewRef.current?.url === activePreview.url
     ? activePreview.url
     : activeImage?.url ?? ''
+  const showSampleOnPhoto =
+    Boolean(activePhotoUrl) && (sampleChoice === 'auto' ? settings.mode !== 'logo' : sampleChoice === 'photo')
   const photoCountLabel = `${images.length} ${images.length === 1 ? 'photo' : 'photos'}`
   const belowHdSourceCount = images.filter(image =>
     image.sourceWidth &&
@@ -983,8 +986,8 @@ export default function Editor() {
           </div>
 
           <div
-            className={`watermark-sample ${sampleOnPhoto && activePhotoUrl ? 'is-on-photo' : 'checkerboard'}`}
-            style={sampleOnPhoto && activePhotoUrl ? { backgroundImage: `url("${activePhotoUrl}")` } : undefined}
+            className={`watermark-sample ${showSampleOnPhoto ? 'is-on-photo' : 'checkerboard'}`}
+            style={showSampleOnPhoto ? { backgroundImage: `url("${activePhotoUrl}")` } : undefined}
           >
             {settings.mode === 'logo' ? (
               settings.logoUrl
@@ -996,10 +999,10 @@ export default function Editor() {
             {activePhotoUrl && (
               <button
                 className="sample-backdrop-toggle"
-                aria-pressed={sampleOnPhoto}
-                onClick={() => setSampleOnPhoto(value => !value)}
+                aria-pressed={showSampleOnPhoto}
+                onClick={() => setSampleChoice(showSampleOnPhoto ? 'plain' : 'photo')}
               >
-                {sampleOnPhoto ? 'On your photo' : 'On plain'}
+                {showSampleOnPhoto ? 'On your photo' : 'On plain'}
               </button>
             )}
           </div>
@@ -1080,7 +1083,7 @@ export default function Editor() {
           transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
         >
           {/* The photo stays on screen while the controls below scroll, so every nudge can be seen. */}
-          <div className="placement-stage">
+          <div className={`placement-stage${placementTab === 'move' ? '' : ' is-compact'}`}>
           <div className="placement-topline">
             <span className="placement-watermark-name">
               {settings.mode === 'logo' ? 'Logo watermark' : settings.text || 'YOUR BRAND'}
@@ -1344,7 +1347,7 @@ export default function Editor() {
               <div className="look-controls">
                 <label className="wizard-range-row">
                   <span>Size <strong>{settings.size}%</strong></span>
-                  <input type="range" min="10" max="100" value={settings.size} onChange={event => updateSettings({ size: Number(event.currentTarget.value) })} />
+                  <input type="range" min="3" max="100" value={settings.size} onChange={event => updateSettings({ size: Number(event.currentTarget.value) })} />
                 </label>
                 <label className="wizard-range-row">
                   <span>Opacity <strong>{settings.opacity}%</strong></span>

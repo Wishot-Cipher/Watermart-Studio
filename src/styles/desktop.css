@@ -1,0 +1,129 @@
+/*
+ * Desktop studio layout (wide screens only). Phones and tablets are untouched.
+ *
+ * The big preview sits on one side and stays in view; the controls sit on the
+ * other. Nothing here changes behaviour, only where things go.
+ */
+@media (min-width: 1100px) {
+  .watermark-wizard {
+    width: min(100%, 1240px);
+    padding: 16px 48px 24px;
+  }
+
+  .wizard-header {
+    min-height: 52px;
+  }
+
+  /* The next / export button sits under the controls column, not across the whole screen. */
+  .watermark-wizard > .wizard-footer {
+    width: min(100%, 440px);
+    margin-left: auto;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  /* ---------- Watermark: controls left, big live preview right ---------- */
+  .watermark-step {
+    display: grid;
+    grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
+    align-content: start;
+    column-gap: 48px;
+  }
+
+  .watermark-step > * {
+    grid-column: 1;
+  }
+
+  .watermark-step > .watermark-sample {
+    position: sticky;
+    top: 16px;
+    height: min(560px, 66vh);
+    grid-column: 2;
+    grid-row: 1 / span 10;
+    margin: 0;
+    align-self: start;
+    border-radius: 20px;
+  }
+
+  .watermark-step .watermark-sample > img {
+    max-width: 46%;
+    max-height: 46%;
+  }
+
+  .watermark-step .watermark-sample > span:not(.logo-placeholder) {
+    font-size: clamp(26px, 3.4vw, 48px);
+  }
+
+  .watermark-step .sample-backdrop-toggle {
+    right: 16px;
+    bottom: 16px;
+    min-height: 32px;
+    font-size: 12px;
+  }
+
+  /* ---------- Placement: photo left (always in view), controls right ---------- */
+  .placement-step {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 440px);
+    align-content: start;
+    column-gap: 48px;
+  }
+
+  .placement-step > * {
+    grid-column: 2;
+  }
+
+  .placement-step > .placement-stage {
+    top: 8px;
+    grid-column: 1;
+    grid-row: 1 / span 10;
+    margin: 0;
+    padding: 0;
+    align-self: start;
+    background: none;
+  }
+
+  .placement-stage .placement-image-frame,
+  .placement-stage .placement-image-frame > img {
+    max-height: min(72vh, 760px);
+  }
+
+  .placement-stage .placement-image-frame {
+    border-radius: 20px;
+  }
+
+  /* There is room beside the controls, so the photo never needs to shrink on desktop. */
+  .placement-stage.is-compact .placement-image-frame,
+  .placement-stage.is-compact .placement-image-frame > img {
+    max-height: min(72vh, 760px);
+  }
+
+  /* ---------- Export: sizes left, format and notes right ---------- */
+  .export-step {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+    align-content: start;
+    column-gap: 48px;
+  }
+
+  .export-step > .wizard-intro,
+  .export-step > .wizard-error {
+    grid-column: 1 / -1;
+  }
+
+  .export-step > .quality-options {
+    grid-column: 1;
+    grid-row: 2 / span 4;
+  }
+
+  .export-step > .format-options,
+  .export-step > .format-hint,
+  .export-step > .export-details {
+    grid-column: 2;
+    align-self: start;
+  }
+
+  .export-step > .format-options {
+    margin-top: 0;
+  }
+}
