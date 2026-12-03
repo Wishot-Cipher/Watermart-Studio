@@ -14,6 +14,7 @@ import {
 import StepProgress from '@/components/flow/StepProgress'
 import PlacementMiniPreviews from '@/components/flow/PlacementMiniPreviews'
 import ExportIssues from '@/components/flow/ExportIssues'
+import DownloadSheet, { type DownloadSheetState } from '@/components/flow/DownloadSheet'
 import ExportStats from '@/components/flow/ExportStats'
 import ExportProgress from '@/components/flow/ExportProgress'
 import type { ExportProgressPhoto } from '@/components/flow/ExportProgress'
@@ -252,6 +253,9 @@ export default function Editor() {
   const [progressActivityIds, setProgressActivityIds] = useState<string[]>([])
   const [isCancelling, setIsCancelling] = useState(false)
   const [packing, setPacking] = useState<{ done: number; total: number } | null>(null)
+  const [sheet, setSheet] = useState<DownloadSheetState | null>(null)
+  const archivesRef = useRef<{ name: string; blob: Blob; saved: boolean }[]>([])
+  const saveReleaseRef = useRef<(() => void) | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [isSaved, setIsSaved] = useState(false)
@@ -761,32 +765,78 @@ export default function Editor() {
       const groups = planArchives(entries)
       let packedBefore = 0
       setPacking({ done: 0, total: entries.length })
+      setSheet({ phase: 'packing', done: 0, total: entries.length, parts: [] })
 
+      const archives: { name: string; blob: Blob; saved: boolean }[] = []
       for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
         const group = groups[groupIndex]
         const archive = await buildStoredZip(group, {
-          onProgress: done => setPacking({ done: packedBefore + done, total: entries.length }),
+          onProgress: done => {
+            const progress = { done: packedBefore + done, total: entries.length }
+            setPacking(progress)
+            setSheet(current => current ? { ...current, ...progress } : current)
+          },
         })
         packedBefore += group.length
         const isOnlyArchive = groups.length === 1 && partRef.current === 0 && summarizeItems(itemsRef.current).needsAttention === 0
         partRef.current += 1
-        triggerDownload(archive, isOnlyArchive ? 'Aplymac-batch.zip' : `Aplymac-batch-part-${partRef.current}.zip`)
-        // Browsers drop back-to-back downloads, so space them out.
-        if (groupIndex < groups.length - 1) await wait(800)
+        archives.push({
+          name: isOnlyArchive ? 'Aplymac-batch.zip' : `Aplymac-batch-part-${partRef.current}.zip`,
+          blob: archive,
+          saved: false,
+        })
       }
 
-      releaseSaved()
-      if (groups.length > 1) {
-        setNotice(`This batch is large, so it was saved as ${groups.length} ZIP files. Allow multiple downloads if your browser asks.`)
-      } else if (summarizeItems(itemsRef.current).needsAttention > 0) {
-        setNotice('Saved. Tap Finish to carry on with the rest of your photos.')
+      if (archives.length === 1) {
+        triggerDownload(archives[0].blob, archives[0].name)
+        releaseSaved()
+        setSheet(current => current ? { ...current, phase: 'saved' } : current)
+        if (summarizeItems(itemsRef.current).needsAttention > 0) {
+          setNotice('Saved. Tap Finish to carry on with the rest of your photos.')
+        }
+        return
       }
+
+      // Several parts: each one is saved from its own tap, so the browser never sees a burst of downloads.
+      archivesRef.current = archives
+      saveReleaseRef.current = releaseSaved
+      setSheet({
+        phase: 'ready',
+        done: entries.length,
+        total: entries.length,
+        parts: archives.map(part => ({ name: part.name, size: part.blob.size, saved: false })),
+      })
     } catch (downloadError) {
       console.error('Could not download the exported batch.', downloadError)
+      setSheet(null)
       setError(downloadError instanceof Error ? downloadError.message : 'Could not download the exported batch.')
     } finally {
       setPacking(null)
     }
+  }
+
+  const saveSheetPart = (index: number) => {
+    const part = archivesRef.current[index]
+    if (!part) return
+    triggerDownload(part.blob, part.name)
+    part.saved = true
+    setSheet(current => current ? {
+      ...current,
+      parts: current.parts.map((item, itemIndex) => itemIndex === index ? { ...item, saved: true } : item),
+    } : current)
+    if (archivesRef.current.every(item => item.saved)) {
+      saveReleaseRef.current?.()
+      saveReleaseRef.current = null
+      setSheet(current => current ? { ...current, phase: 'saved' } : current)
+      if (summarizeItems(itemsRef.current).needsAttention > 0) {
+        setNotice('Saved. Tap Finish to carry on with the rest of your photos.')
+      }
+    }
+  }
+
+  const closeSheet = () => {
+    // Closing while still packing would leave the ZIP to finish unseen; it simply completes in the background.
+    setSheet(null)
   }
 
   const shareFiles = async () => {
@@ -915,6 +965,7 @@ export default function Editor() {
             {savedCount} {savedCount === 1 ? 'photo is' : 'photos are'} already saved in earlier downloads.
           </p>
         )}
+        {sheet && <DownloadSheet state={sheet} onSavePart={saveSheetPart} onClose={closeSheet} />}
         <ExportIssues
           failed={summary.failed}
           remaining={summary.remaining}
