@@ -1333,7 +1333,7 @@ export default function Editor() {
                     setCurrentIndex(index)
                   }}
                 >
-                  <img src={image.url} alt="" />
+                  <img src={image.url} alt="" loading="lazy" decoding="async" />
                 </button>
               ))}
             </div>

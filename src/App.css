@@ -2166,3 +2166,9 @@
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
+
+/* Big batches: only the tiles near the screen are laid out and painted. */
+.photo-choice {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}

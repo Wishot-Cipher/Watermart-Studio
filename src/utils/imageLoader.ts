@@ -146,8 +146,18 @@ async function createScaledPreview(file: File, maxSide: number, preserveAlpha: b
   }
 }
 
-export async function createPhotoThumbnail(file: File) {
-  const preview = await createScaledPreview(file, THUMBNAIL_MAX_SIDE, false, 0.76)
+/**
+ * Big batches get smaller thumbnails: 400 photos at 480 px would be about half a gigabyte
+ * of decoded pictures on screen at once, which phones cannot hold.
+ */
+export function thumbnailSideFor(photoCount: number) {
+  if (photoCount > 250) return 240
+  if (photoCount > 100) return 320
+  return THUMBNAIL_MAX_SIDE
+}
+
+export async function createPhotoThumbnail(file: File, maxSide = THUMBNAIL_MAX_SIDE) {
+  const preview = await createScaledPreview(file, maxSide, false, 0.76)
   return {
     url: URL.createObjectURL(preview.blob),
     width: preview.width,
