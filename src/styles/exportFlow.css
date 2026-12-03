@@ -393,13 +393,3 @@
 .export-issues .wizard-primary-button {
   margin-top: 10px;
 }
-
-.export-hd-note {
-  margin: 14px 0 0;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(213, 255, 63, 0.08);
-  color: #c9d98a;
-  font-size: 12px;
-  line-height: 1.5;
-}
