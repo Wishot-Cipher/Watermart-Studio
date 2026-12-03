@@ -1,0 +1,219 @@
+.download-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: end center;
+  padding: 16px;
+  background: rgba(5, 5, 12, 0.68);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: sheet-fade 200ms ease both;
+}
+
+.download-sheet {
+  position: relative;
+  display: flex;
+  width: min(100%, 420px);
+  flex-direction: column;
+  align-items: center;
+  padding: 28px 20px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 24px;
+  background: #11111d;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  color: #f7f7fb;
+  text-align: center;
+  animation: sheet-rise 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (min-width: 700px) {
+  .download-sheet-backdrop {
+    place-items: center;
+  }
+}
+
+.download-sheet-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(247, 247, 251, 0.6);
+  cursor: pointer;
+}
+
+.download-sheet h2 {
+  margin: 14px 0 4px;
+  font-size: 18px;
+}
+
+.download-sheet-status p {
+  margin: 0;
+  color: rgba(247, 247, 251, 0.68);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* The logo, with a light that comes on and dims while we work */
+.download-logo {
+  position: relative;
+  display: grid;
+  width: 96px;
+  height: 96px;
+  place-items: center;
+}
+
+.download-logo img {
+  position: relative;
+  z-index: 1;
+}
+
+.download-logo-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(213, 255, 63, 0.55), rgba(213, 255, 63, 0) 68%);
+  opacity: 0.35;
+}
+
+.is-packing .download-logo-glow {
+  animation: logo-breathe 1.9s ease-in-out infinite;
+}
+
+.is-ready .download-logo-glow,
+.is-saved .download-logo-glow {
+  opacity: 0.8;
+}
+
+.download-logo-check {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 2;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: #d5ff3f;
+  color: #0b0b14;
+  animation: check-pop 360ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+.download-progress {
+  width: 220px;
+  height: 6px;
+  margin: 14px auto 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.download-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #d5ff3f;
+  transition: width 200ms ease;
+}
+
+.download-parts {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  margin: 16px 0 4px;
+  list-style: none;
+}
+
+.download-parts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  text-align: left;
+}
+
+.download-parts li div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.download-parts strong {
+  font-size: 14px;
+}
+
+.download-parts span {
+  color: rgba(247, 247, 251, 0.55);
+  font-size: 12px;
+}
+
+.download-parts button {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: #d5ff3f;
+  color: #0b0b14;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.download-parts button.is-saved {
+  background: rgba(213, 255, 63, 0.14);
+  color: #d5ff3f;
+}
+
+.download-sheet-done {
+  width: 100%;
+  margin-top: 16px;
+}
+
+@keyframes logo-breathe {
+  0%, 100% { opacity: 0.18; transform: scale(0.88); }
+  50% { opacity: 0.95; transform: scale(1.08); }
+}
+
+@keyframes check-pop {
+  from { opacity: 0; transform: scale(0.4); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sheet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sheet-rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .download-sheet-backdrop,
+  .download-sheet,
+  .download-logo-check {
+    animation: none;
+  }
+
+  .is-packing .download-logo-glow {
+    animation: none;
+    opacity: 0.6;
+  }
+}
