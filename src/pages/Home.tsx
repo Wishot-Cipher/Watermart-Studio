@@ -146,7 +146,7 @@ export default function Home() {
                     })
                   }}
                 >
-                  <img src={image.url} alt="" loading="lazy" />
+                  <img src={image.url} alt="" loading="lazy" decoding="async" />
                   {isSelected && (
                     <motion.span
                       className="photo-choice-check"

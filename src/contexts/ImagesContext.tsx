@@ -1,5 +1,6 @@
 import React, { useRef, useState, ReactNode, createContext, useContext } from 'react'
-import { createPhotoThumbnail } from '@/utils/imageLoader'
+import { createPhotoThumbnail, thumbnailSideFor } from '@/utils/imageLoader'
+import { isIOSDevice, isMobileDevice } from '@/utils/watermarkRenderer'
 
 export type ImageItem = {
   watermarkMeta?: Record<string, unknown>
@@ -58,11 +59,35 @@ export function ImagesProvider({ children }: { children?: ReactNode }) {
   const addImages = async (files: File[], onProgress?: (done: number, total: number) => void) => {
     if (!files || files.length === 0) return
 
-    const results = new Array<PromiseSettledResult<ImageItem>>(files.length)
+    const results = new Array<PromiseSettledResult<ImageItem> | undefined>(files.length)
+    const maxSide = thumbnailSideFor(files.length)
     let nextIndex = 0
     let completed = 0
-    const workerCount = Math.min(3, files.length)
+    let committed = 0
+    // Decoding a full photo is the heaviest step, so phones do fewer at once.
+    const workerCount = Math.min(isIOSDevice() ? 1 : isMobileDevice() ? 2 : 3, files.length)
     const reportEvery = Math.max(1, Math.ceil(files.length / 30))
+    const failedFiles: string[] = []
+
+    // Shows finished photos while the rest are still being prepared, always in the order they were picked.
+    const flush = (force = false) => {
+      const ready: ImageItem[] = []
+      let cursor = committed
+      while (cursor < files.length && results[cursor]) {
+        const result = results[cursor]!
+        if (result.status === 'fulfilled') ready.push(result.value)
+        else failedFiles.push(files[cursor].name)
+        cursor += 1
+      }
+      if (cursor === committed) return
+      if (!force && ready.length < 8 && cursor < files.length) return
+      committed = cursor
+      if (ready.length > 0) {
+        const nextImages = [...imagesRef.current, ...ready]
+        imagesRef.current = nextImages
+        setImagesState(nextImages)
+      }
+    }
 
     await Promise.all(Array.from({ length: workerCount }, async () => {
       while (nextIndex < files.length) {
@@ -70,7 +95,7 @@ export function ImagesProvider({ children }: { children?: ReactNode }) {
         nextIndex += 1
         const file = files[index]
         try {
-          const thumbnail = await createPhotoThumbnail(file)
+          const thumbnail = await createPhotoThumbnail(file, maxSide)
           results[index] = {
             status: 'fulfilled',
             value: {
@@ -87,23 +112,16 @@ export function ImagesProvider({ children }: { children?: ReactNode }) {
           results[index] = { status: 'rejected', reason }
         } finally {
           completed += 1
+          flush()
           if (completed % reportEvery === 0 || completed === files.length) {
             onProgress?.(completed, files.length)
           }
         }
+        // Lets the page paint and breathe between photos, which keeps phones from stalling.
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
       }
     }))
-
-    const items = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-    const failedFiles = results.flatMap((result, index) =>
-      result.status === 'rejected' ? [files[index].name] : [],
-    )
-
-    if (items.length > 0) {
-      const nextImages = [...imagesRef.current, ...items]
-      imagesRef.current = nextImages
-      setImagesState(nextImages)
-    }
+    flush(true)
 
     if (failedFiles.length > 0) {
       throw new Error(`Could not read ${failedFiles.join(', ')}.`)
