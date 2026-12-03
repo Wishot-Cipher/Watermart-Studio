@@ -806,6 +806,38 @@
   display: none;
 }
 
+.placement-step {
+  /* Not a scroll box, so the photo below can stick to the top of the page. */
+  overflow: visible;
+}
+
+.placement-stage {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin: 0 -16px 6px;
+  padding: 4px 16px 12px;
+  background: linear-gradient(var(--color-bg-dark) calc(100% - 12px), rgba(11, 11, 20, 0));
+}
+
+.placement-stage .placement-image-frame,
+.placement-stage .placement-image-frame > img {
+  max-height: 32vh;
+}
+
+/* Only when there is room: a short phone held sideways keeps the normal scrolling layout. */
+@media (max-height: 619px) {
+  .placement-stage {
+    position: static;
+    background: none;
+  }
+
+  .placement-stage .placement-image-frame,
+  .placement-stage .placement-image-frame > img {
+    max-height: 36vh;
+  }
+}
+
 .placement-topline {
   display: flex;
   min-height: 30px;
@@ -2049,4 +2081,77 @@
   font-weight: 600;
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
+}
+
+/* Export screen: format explanation, quiet details, and tap feedback */
+.format-hint {
+  min-height: 18px;
+  margin: 8px 0 0;
+  color: rgba(247, 247, 251, 0.62);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.export-details {
+  margin-top: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.export-details summary {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  color: rgba(247, 247, 251, 0.8);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.export-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.export-details summary::after {
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  content: '';
+  transform: rotate(45deg);
+  transition: transform 180ms ease;
+}
+
+.export-details[open] summary::after {
+  transform: rotate(-135deg);
+}
+
+.export-details p {
+  margin: 0;
+  padding: 0 14px 14px;
+  color: rgba(247, 247, 251, 0.62);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.quality-option,
+.format-options button {
+  transition: border-color 160ms ease, background-color 160ms ease, transform 120ms ease;
+}
+
+.quality-option:active,
+.format-options button:active {
+  transform: scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quality-option,
+  .format-options button,
+  .export-details summary::after {
+    transition: none;
+  }
 }

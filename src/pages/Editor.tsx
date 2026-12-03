@@ -14,6 +14,7 @@ import {
 import StepProgress from '@/components/flow/StepProgress'
 import PlacementMiniPreviews from '@/components/flow/PlacementMiniPreviews'
 import ExportIssues from '@/components/flow/ExportIssues'
+import ExportStats from '@/components/flow/ExportStats'
 import ExportProgress from '@/components/flow/ExportProgress'
 import type { ExportProgressPhoto } from '@/components/flow/ExportProgress'
 import Switch from '@/components/flow/Switch'
@@ -199,6 +200,12 @@ function createKitSnapshot(id: string, name: string, settings: WatermarkSettings
     fogSpread: settings.fogSpread,
   }
 }
+
+const FORMAT_HINTS = {
+  JPG: 'Smallest files, great for photos. The best choice for most people.',
+  PNG: 'Lossless, so it keeps every pixel. Files are much larger.',
+  WebP: 'Small files with high quality. Safari saves PNG instead.',
+} as const
 
 export default function Editor() {
   const navigate = useNavigate()
@@ -892,6 +899,14 @@ export default function Editor() {
             ? 'Your watermark is on every photo.'
             : 'Your watermark is on these photos. Save them now, then finish the rest.'}
         </p>
+        {readyCount > 0 && (
+          <ExportStats
+            bytes={readyItems.reduce((total, item) => total + (item.blob?.size ?? 0), 0)}
+            format={readyItems[0].actualFormat ?? format}
+            width={readyItems[0].width}
+            height={readyItems[0].height}
+          />
+        )}
         {savedCount > 0 && (
           <p className="wizard-notice">
             {savedCount} {savedCount === 1 ? 'photo is' : 'photos are'} already saved in earlier downloads.
@@ -1064,6 +1079,8 @@ export default function Editor() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: prefersReducedMotion ? 0 : 0.22 }}
         >
+          {/* The photo stays on screen while the controls below scroll, so every nudge can be seen. */}
+          <div className="placement-stage">
           <div className="placement-topline">
             <span className="placement-watermark-name">
               {settings.mode === 'logo' ? 'Logo watermark' : settings.text || 'YOUR BRAND'}
@@ -1078,7 +1095,7 @@ export default function Editor() {
             </div>
           </div>
 
-          <p className="placement-hint">Same spot, same fog on every photo. Drag the mark to move it.</p>
+          <p className="placement-hint">Drag the mark to move it.</p>
           <div className="placement-preview-wrap">
             <div className="placement-image-frame" ref={imageFrameRef}>
               <img
@@ -1238,6 +1255,7 @@ export default function Editor() {
                 </div>
               )}
             </div>
+          </div>
           </div>
 
           <p className="placement-hint placement-secondary-hint">Same spot on all {images.length} {images.length === 1 ? 'photo' : 'photos'}.</p>
@@ -1433,11 +1451,15 @@ export default function Editor() {
               ))}
             </div>
           </div>
-          <p className="export-hd-note">
-            {belowHdSourceCount > 0 &&
-              `${belowHdSourceCount} of ${photoCountLabel} have source dimensions below 1920 px on the long edge. `}
-            2× and 4× increase pixel dimensions using local high-quality resizing; they cannot restore detail missing from the original, so low-resolution photos may still look soft when zoomed. PNG is lossless, but it does not add detail.
-          </p>
+          <p className="format-hint" aria-live="polite">{FORMAT_HINTS[format]}</p>
+          <details className="export-details">
+            <summary>What do 2× and 4× do?</summary>
+            <p>
+              {belowHdSourceCount > 0 &&
+                `${belowHdSourceCount} of ${photoCountLabel} have source dimensions below 1920 px on the long edge. `}
+              2× and 4× increase pixel dimensions using local high-quality resizing; they cannot restore detail missing from the original, so low-resolution photos may still look soft when zoomed. PNG is lossless, but it does not add detail.
+            </p>
+          </details>
           {error && <p className="wizard-error" role="alert">{error}</p>}
         </motion.main>
       )}
